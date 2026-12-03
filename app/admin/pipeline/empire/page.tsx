@@ -276,9 +276,11 @@ export default function EmpirePipelinePage() {
   const [editing, setEditing] = useState<Item | null>(null)
   const [dayDetail, setDayDetail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [tab, setTab] = useState<'plan' | 'vibes'>('plan')
+  const [tab, setTab] = useState<'plan' | 'vibes' | 'viewers'>('plan')
   const [references, setReferences] = useState<{ id: string; label: string; url: string; category: string | null; notes: string | null; position: number }[]>([])
   const [newRef, setNewRef] = useState<{ label: string; url: string; category: string }>({ label: '', url: '', category: 'style' })
+  const [viewers, setViewers] = useState<{ id: string; email: string }[]>([])
+  const [newViewerEmail, setNewViewerEmail] = useState('')
 
   // Load pipeline + items from Supabase
   useEffect(() => {
@@ -300,12 +302,18 @@ export default function EmpirePipelinePage() {
         .select('id, title, status, post_date, build_deadline, platform, owner, notes')
         .eq('pipeline_id', pipeline.id)
       setItems((rows || []).map(r => rowToItem(r as Row)))
-      const { data: refs } = await supabase
-        .from('pipeline_references')
-        .select('id, label, url, category, notes, position')
-        .eq('pipeline_id', pipeline.id)
-        .order('position', { ascending: true })
+      const [{ data: refs }, { data: vws }] = await Promise.all([
+        supabase.from('pipeline_references')
+          .select('id, label, url, category, notes, position')
+          .eq('pipeline_id', pipeline.id)
+          .order('position', { ascending: true }),
+        supabase.from('pipeline_viewers')
+          .select('id, email')
+          .eq('pipeline_id', pipeline.id)
+          .order('created_at', { ascending: true }),
+      ])
       setReferences(refs || [])
+      setViewers(vws || [])
       setLoaded(true)
     })()
   }, [])
@@ -412,11 +420,25 @@ export default function EmpirePipelinePage() {
     setItems((data || []).map(r => rowToItem(r as Row)))
   }
   async function copyShareLink() {
-    if (!shareToken) return
-    const url = `${window.location.origin}/pipeline/${PIPELINE_SLUG}/${shareToken}`
+    const url = `${window.location.origin}/pipeline/${PIPELINE_SLUG}`
     await navigator.clipboard.writeText(url)
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
+  }
+  async function addViewer() {
+    if (!pipelineId) return
+    const em = newViewerEmail.trim().toLowerCase()
+    if (!em) return
+    const { data, error } = await supabase.from('pipeline_viewers').insert({ pipeline_id: pipelineId, email: em }).select('id, email').single()
+    if (error) { alert('Add failed: ' + error.message); return }
+    setViewers(p => [...p, data])
+    setNewViewerEmail('')
+  }
+  async function deleteViewer(id: string) {
+    if (!confirm('Remove this viewer?')) return
+    const { error } = await supabase.from('pipeline_viewers').delete().eq('id', id)
+    if (error) { alert('Delete failed: ' + error.message); return }
+    setViewers(p => p.filter(v => v.id !== id))
   }
   function shiftMonth(delta: number) {
     setCursor(c => {
@@ -448,13 +470,11 @@ export default function EmpirePipelinePage() {
           </div>
           <div className="flex flex-col gap-2 items-end">
             <div className="flex gap-2">
-              {shareToken && (
-                <button onClick={copyShareLink}
-                  className="shrink-0 px-4 py-2 rounded-full text-sm font-medium"
-                  style={{ border: `1px solid ${PINK}`, color: PINK }}>
-                  {copied ? '✓ Link copied' : '🔗 Copy client link'}
-                </button>
-              )}
+              <button onClick={copyShareLink}
+                className="shrink-0 px-4 py-2 rounded-full text-sm font-medium"
+                style={{ border: `1px solid ${PINK}`, color: PINK }}>
+                {copied ? '✓ Link copied' : '🔗 Copy client link'}
+              </button>
               <button onClick={() => newItem(null)}
                 className="shrink-0 px-4 py-2 rounded-full text-sm font-semibold text-black"
                 style={{ backgroundColor: PINK }}>+ New</button>
@@ -467,11 +487,12 @@ export default function EmpirePipelinePage() {
           </div>
         </div>
 
-        {/* Tab switcher: Plan | Vibes */}
+        {/* Tab switcher: Plan | Vibes | Viewers */}
         <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
             { id: 'vibes' as const, label: '🎨 Vibes', count: references.length },
+            { id: 'viewers' as const, label: '👥 Viewers', count: viewers.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
@@ -485,6 +506,8 @@ export default function EmpirePipelinePage() {
 
         {tab === 'vibes' ? (
           <VibesEditor refs={references} newRef={newRef} setNewRef={setNewRef} onAdd={addReference} onDelete={deleteReference} />
+        ) : tab === 'viewers' ? (
+          <ViewersEditor viewers={viewers} newEmail={newViewerEmail} setNewEmail={setNewViewerEmail} onAdd={addViewer} onDelete={deleteViewer} slug={PIPELINE_SLUG} />
         ) : (
           <>
         {/* Status counts — tappable filter chips */}
@@ -967,6 +990,54 @@ function VibesEditor({ refs, newRef, setNewRef, onAdd, onDelete }: {
             </div>
           </div>
         ))
+      )}
+    </div>
+  )
+}
+
+function ViewersEditor({ viewers, newEmail, setNewEmail, onAdd, onDelete, slug }: {
+  viewers: { id: string; email: string }[]
+  newEmail: string
+  setNewEmail: (v: string) => void
+  onAdd: () => void
+  onDelete: (id: string) => void
+  slug: string
+}) {
+  const shareUrl = typeof window !== 'undefined' ? `${window.location.origin}/pipeline/${slug}` : `/pipeline/${slug}`
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl p-4 text-sm" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: '#555' }}>
+        Clients sign in at <strong className="font-mono text-xs">{shareUrl}</strong> with their email. They get a magic link; after they click it, they see the pipeline. Only the emails below are allowed.
+      </div>
+
+      <div className="rounded-2xl p-4 space-y-2" style={{ border: '1px solid rgba(0,0,0,0.08)', backgroundColor: '#fafafa' }}>
+        <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Add a viewer</p>
+        <div className="grid gap-2 md:grid-cols-[1fr_auto]">
+          <input type="email" value={newEmail} onChange={e => setNewEmail(e.target.value)}
+            placeholder="client@email.com"
+            className="rounded-xl px-3 py-2 text-sm"
+            style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }} />
+          <button onClick={onAdd}
+            disabled={!newEmail.trim()}
+            className="px-4 py-2 rounded-xl text-sm font-semibold text-black disabled:opacity-40"
+            style={{ backgroundColor: PINK }}>Add viewer</button>
+        </div>
+      </div>
+
+      {viewers.length === 0 ? (
+        <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No viewers yet — add one above.</p>
+      ) : (
+        <div className="space-y-2">
+          {viewers.map(v => (
+            <div key={v.id} className="rounded-xl p-3 flex items-center justify-between gap-3"
+              style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.08)' }}>
+              <span className="text-sm">{v.email}</span>
+              <button onClick={() => onDelete(v.id)}
+                className="text-xs px-3 py-1 rounded-full"
+                style={{ color: '#888', border: '1px solid rgba(0,0,0,0.1)' }}>Remove</button>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   )
