@@ -278,7 +278,7 @@ export default function EmpirePipelinePage() {
   const [loaded, setLoaded] = useState(false)
   const [tab, setTab] = useState<'plan' | 'vibes'>('plan')
   const [references, setReferences] = useState<{ id: string; label: string; url: string; category: string | null; notes: string | null; position: number }[]>([])
-  const [newRef, setNewRef] = useState<{ label: string; url: string; category: string }>({ label: '', url: '', category: 'style' })
+  const [newRef, setNewRef] = useState<{ label: string; url: string; category: string; notes: string }>({ label: '', url: '', category: 'style', notes: '' })
   const [viewers, setViewers] = useState<{ id: string; email: string }[]>([])
   const [newViewerEmail, setNewViewerEmail] = useState('')
 
@@ -326,11 +326,12 @@ export default function EmpirePipelinePage() {
       label: newRef.label.trim(),
       url: newRef.url.trim(),
       category: newRef.category || null,
+      notes: newRef.notes.trim() || null,
       position,
     }).select('id, label, url, category, notes, position').single()
     if (error) { alert('Add failed: ' + error.message); return }
     setReferences(p => [...p, data])
-    setNewRef({ label: '', url: '', category: newRef.category })
+    setNewRef({ label: '', url: '', category: newRef.category, notes: '' })
   }
   async function deleteReference(id: string) {
     if (!confirm('Delete this vibe?')) return
@@ -520,7 +521,7 @@ export default function EmpirePipelinePage() {
         <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
-            { id: 'vibes' as const, label: '🎨 Vibes', count: references.length },
+            { id: 'vibes' as const, label: '🎨 References', count: references.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
@@ -944,8 +945,8 @@ type Ref = { id: string; label: string; url: string; category: string | null; no
 
 function VibesEditor({ refs, newRef, setNewRef, onAdd, onDelete }: {
   refs: Ref[]
-  newRef: { label: string; url: string; category: string }
-  setNewRef: (v: { label: string; url: string; category: string }) => void
+  newRef: { label: string; url: string; category: string; notes: string }
+  setNewRef: (v: { label: string; url: string; category: string; notes: string }) => void
   onAdd: () => void
   onDelete: (id: string) => void
 }) {
@@ -958,9 +959,9 @@ function VibesEditor({ refs, newRef, setNewRef, onAdd, onDelete }: {
 
   return (
     <div className="space-y-6">
-      {/* Add new vibe */}
+      {/* Add new reference */}
       <div className="rounded-2xl p-4 space-y-2" style={{ border: '1px solid rgba(0,0,0,0.08)', backgroundColor: '#fafafa' }}>
-        <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Add a vibe</p>
+        <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Add a reference</p>
         <div className="grid gap-2 md:grid-cols-[1fr_1fr_140px_auto]">
           <input value={newRef.label} onChange={e => setNewRef({ ...newRef, label: e.target.value })}
             placeholder="Label (e.g. Stutter videos)"
@@ -983,10 +984,15 @@ function VibesEditor({ refs, newRef, setNewRef, onAdd, onDelete }: {
             className="px-4 py-2 rounded-xl text-sm font-semibold text-black disabled:opacity-40"
             style={{ backgroundColor: PINK }}>Add</button>
         </div>
+        <textarea value={newRef.notes} onChange={e => setNewRef({ ...newRef, notes: e.target.value })}
+          placeholder="Notes (optional) — e.g. &quot;Sent by Maya, approved for IG only&quot; or &quot;Rejected — too close to our last post&quot;"
+          rows={2}
+          className="w-full rounded-xl px-3 py-2 text-sm"
+          style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }} />
       </div>
 
       {refs.length === 0 ? (
-        <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No vibes yet — add one above.</p>
+        <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No references yet — add one above.</p>
       ) : (
         [...groups.entries()].map(([cat, list]) => (
           <div key={cat}>
@@ -1005,6 +1011,7 @@ function VibesEditor({ refs, newRef, setNewRef, onAdd, onDelete }: {
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium" style={{ color: '#000' }}>{r.label}</p>
                         <p className="text-xs mt-0.5 truncate" style={{ color: PINK }}>{host}</p>
+                        {r.notes && <p className="text-xs mt-1 whitespace-pre-wrap" style={{ color: '#666' }}>{r.notes}</p>}
                       </div>
                     </a>
                     <button onClick={() => onDelete(r.id)}

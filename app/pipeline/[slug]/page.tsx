@@ -215,7 +215,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
         <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
-            { id: 'vibes' as const, label: '🎨 Vibes', count: references.length },
+            { id: 'vibes' as const, label: '🎨 References', count: references.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
@@ -387,7 +387,7 @@ function ItemList({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void 
 
 function VibesPanel({ references, accent }: { references: Reference[]; accent: string }) {
   if (references.length === 0) {
-    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No vibes added yet.</p>
+    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No references added yet.</p>
   }
   const groups = new Map<string, Reference[]>()
   for (const r of references) {
