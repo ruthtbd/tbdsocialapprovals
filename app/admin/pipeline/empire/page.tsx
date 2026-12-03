@@ -158,119 +158,69 @@ const SEED_ITEMS: Omit<Item, 'id'>[] = [
     notes: 'AUS/NZ Afterlife (Feb 19 – Mar 6), Pal Norte 28 Mar, Coachella Apr 11 + 18, Sand In My Boots 21–23 May. Santa Barbara Bowl Apr 14 + Bill Graham Apr 15 TBC.',
   },
 
-  // ───── AUS/NZ per-city rollout ─────
-  // Pattern per city: announce (4w out) → countdown (1w out) → show-day recap (same day).
-  {
-    title: 'Auckland announce — Spark Arena',
-    status: 'brief',
-    date: '2027-01-22',
-    buildDeadline: '2027-01-20',
-    platform: ['Instagram', 'Instagram Stories', 'TikTok'],
-    owner: 'Luke/Snaps',
-    notes: 'Feb 19 · Spark Arena, Auckland NZ.',
-  },
-  {
-    title: 'Brisbane announce — Riverstage',
-    status: 'brief',
-    date: '2027-01-24',
-    buildDeadline: '2027-01-22',
-    platform: ['Instagram', 'Instagram Stories', 'TikTok'],
-    owner: 'Luke/Snaps',
-    notes: 'Feb 21 · Riverstage, Brisbane AUS.',
-  },
-  {
-    title: 'Sydney announce — Afterpay',
-    status: 'brief',
-    date: '2027-01-28',
-    buildDeadline: '2027-01-26',
-    platform: ['Instagram', 'Instagram Stories', 'TikTok'],
-    owner: 'Luke/Snaps',
-    notes: 'Feb 25 · Afterpay, Sydney AUS.',
-  },
-  {
-    title: 'Melbourne announce — Sidney Myer Music Bowl',
-    status: 'brief',
-    date: '2027-01-30',
-    buildDeadline: '2027-01-28',
-    platform: ['Instagram', 'Instagram Stories', 'TikTok'],
-    owner: 'Luke/Snaps',
-    notes: 'Feb 27 · Sidney Myer Music Bowl, Melbourne AUS.',
-  },
-  {
-    title: 'Adelaide announce — AEC Arena',
-    status: 'brief',
-    date: '2027-02-02',
-    buildDeadline: '2027-01-31',
-    platform: ['Instagram', 'Instagram Stories', 'TikTok'],
-    owner: 'Luke/Snaps',
-    notes: 'Mar 2 · AEC Arena, Adelaide AUS.',
-  },
-  {
-    title: 'Perth announce — RAC Arena',
-    status: 'brief',
-    date: '2027-02-06',
-    buildDeadline: '2027-02-04',
-    platform: ['Instagram', 'Instagram Stories', 'TikTok'],
-    owner: 'Luke/Snaps',
-    notes: 'Mar 6 · RAC Arena, Perth AUS.',
-  },
-
-  // Show-day recaps for the tour itself
-  {
-    title: 'Auckland show-day recap',
-    status: 'brief',
-    date: '2027-02-19',
-    buildDeadline: '2027-02-20',
-    platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
-    owner: 'Pete',
-    notes: 'Spark Arena recap reel + VIP/fan cutdown.',
-  },
-  {
-    title: 'Brisbane show-day recap',
-    status: 'brief',
-    date: '2027-02-21',
-    buildDeadline: '2027-02-22',
-    platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
-    owner: 'Pete',
-    notes: 'Riverstage recap reel + VIP/fan cutdown.',
-  },
-  {
-    title: 'Sydney show-day recap',
-    status: 'brief',
-    date: '2027-02-25',
-    buildDeadline: '2027-02-26',
-    platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
-    owner: 'Pete',
-    notes: 'Afterpay recap reel + VIP/fan cutdown.',
-  },
-  {
-    title: 'Melbourne show-day recap',
-    status: 'brief',
-    date: '2027-02-27',
-    buildDeadline: '2027-02-28',
-    platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
-    owner: 'Pete',
-    notes: 'Sidney Myer recap reel + VIP/fan cutdown.',
-  },
-  {
-    title: 'Adelaide show-day recap',
-    status: 'brief',
-    date: '2027-03-02',
-    buildDeadline: '2027-03-03',
-    platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
-    owner: 'Pete',
-    notes: 'AEC Arena recap reel + VIP/fan cutdown.',
-  },
-  {
-    title: 'Perth show-day recap',
-    status: 'brief',
-    date: '2027-03-06',
-    buildDeadline: '2027-03-07',
-    platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
-    owner: 'Pete',
-    notes: 'RAC Arena recap reel + VIP/fan cutdown. End of AUS/NZ Afterlife run.',
-  },
+  // ───── AUS/NZ per-show content (pattern copied from Luis' NA tour checklist) ─────
+  // Per show: show-day Story moment, then post-show recap reel + fan interview cutdown
+  // the next day (16h turnaround), then VIP/meet & greet edit a day after that.
+  // Gaps between all AUS/NZ shows are >1 day so every turnaround is 16h.
+  ...showContent({ city: 'Auckland',  venue: 'Spark Arena',             showDate: '2027-02-19' }),
+  ...showContent({ city: 'Brisbane',  venue: 'Riverstage',              showDate: '2027-02-21' }),
+  ...showContent({ city: 'Sydney',    venue: 'Afterpay',                showDate: '2027-02-25' }),
+  ...showContent({ city: 'Melbourne', venue: 'Sidney Myer Music Bowl',  showDate: '2027-02-27' }),
+  ...showContent({ city: 'Adelaide',  venue: 'AEC Arena',               showDate: '2027-03-02' }),
+  ...showContent({ city: 'Perth',     venue: 'RAC Arena',               showDate: '2027-03-06' }),
 ]
+
+function addDays(iso: string, n: number): string {
+  const d = new Date(iso + 'T00:00:00')
+  d.setDate(d.getDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+// Luis' tour content template: 3 recap deliverables per show, same deadline pattern each stop.
+// showDate is the night of the show; recap + fan cutdown go out the day after (16h), VIP
+// edit goes out the day after that.
+function showContent({ city, venue, showDate }: { city: string; venue: string; showDate: string }): Omit<Item, 'id'>[] {
+  const dayAfter = addDays(showDate, 1)
+  const twoAfter = addDays(showDate, 2)
+  return [
+    {
+      title: `${city} show-day Story moment`,
+      status: 'brief',
+      date: showDate,
+      buildDeadline: showDate,
+      platform: ['Instagram Stories'],
+      owner: 'Pete',
+      notes: `${venue} · live Story pull during show (crowd / intro / confetti).`,
+    },
+    {
+      title: `${city} post-show recap reel`,
+      status: 'brief',
+      date: dayAfter,
+      buildDeadline: dayAfter,
+      platform: ['Instagram', 'TikTok', 'YouTube Shorts'],
+      owner: 'Pete',
+      notes: `${venue} · 16h turnaround from curfew (~3pm next-day deadline). Hero recap of the show.`,
+    },
+    {
+      title: `${city} fan interview cutdown`,
+      status: 'brief',
+      date: dayAfter,
+      buildDeadline: dayAfter,
+      platform: ['Instagram', 'TikTok'],
+      owner: 'Pete',
+      notes: `${venue} · fan interviews filmed 1h before VIP Experience.`,
+    },
+    {
+      title: `${city} VIP / meet & greet edit`,
+      status: 'brief',
+      date: twoAfter,
+      buildDeadline: twoAfter,
+      platform: ['Instagram', 'Instagram Stories', 'TikTok'],
+      owner: 'Pete',
+      notes: `${venue} · VIP + meet & greet moments cut.`,
+    },
+  ]
+}
 function todayIso() { return new Date().toISOString().slice(0, 10) }
 function startOfMonth(y: number, m: number) { return new Date(y, m, 1) }
 function monthName(d: Date) { return d.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) }
