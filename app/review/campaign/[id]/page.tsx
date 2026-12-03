@@ -70,6 +70,14 @@ export default function ReviewerCampaignPage() {
       setCampaign(c)
 
       const all = await fetchPostsWithAssets(id)
+      // Match admin sort: by scheduled_date asc, undated at the end. Reviewers expect to see
+      // posts in the order they'll actually go out, not in the order they were added.
+      all.sort((a, b) => {
+        if (!a.scheduled_date && !b.scheduled_date) return 0
+        if (!a.scheduled_date) return 1
+        if (!b.scheduled_date) return -1
+        return new Date(a.scheduled_date).getTime() - new Date(b.scheduled_date).getTime()
+      })
       // Admins have no reviewer row — they preview without a "myStatus" per post.
       const myReviews = revs ? (await supabase.from('post_reviews').select('post_id, status, feedback').eq('reviewer_id', revs.id)).data : []
       const map = new Map((myReviews || []).map(r => [r.post_id as string, r]))
