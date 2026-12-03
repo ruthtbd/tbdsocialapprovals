@@ -30,9 +30,44 @@ const STATUS: Record<Status, { label: string; dot: string; bg: string; border: s
 }
 
 const PINK = '#f6a7d7'
-const STORAGE_KEY = 'empire_pipeline_v1'
+const PIPELINE_SLUG = 'empire'
 
-function uid() { return Math.random().toString(36).slice(2, 10) }
+// Supabase row shape → UI Item
+type Row = {
+  id: string
+  title: string
+  status: Status
+  post_date: string | null
+  build_deadline: string | null
+  platform: string[]
+  owner: string
+  notes: string | null
+}
+function rowToItem(r: Row): Item {
+  return {
+    id: r.id,
+    title: r.title,
+    status: r.status,
+    date: r.post_date,
+    buildDeadline: r.build_deadline,
+    platform: (r.platform || []).filter((p): p is Item['platform'][number] =>
+      p === 'Instagram' || p === 'Instagram Stories' || p === 'TikTok' || p === 'YouTube Shorts' || p === 'Other'),
+    owner: (OWNERS as string[]).includes(r.owner) ? r.owner as Owner : 'Unassigned',
+    notes: r.notes || '',
+  }
+}
+function itemToRowPayload(it: Omit<Item, 'id'>, pipelineId: string) {
+  return {
+    pipeline_id: pipelineId,
+    title: it.title,
+    status: it.status,
+    post_date: it.date,
+    build_deadline: it.buildDeadline,
+    platform: it.platform,
+    owner: it.owner,
+    notes: it.notes || null,
+  }
+}
 
 // Seed items pulled from the brief Ruth pasted — the Empire timeline Dec 2026 → Mar 2027.
 // Covers: Spotify Wrapped, White Beauty Ch 4, Way To Go Reimagined pack (M-High + EP), the
@@ -231,6 +266,9 @@ function formatShort(d: string | null) {
 
 export default function EmpirePipelinePage() {
   const [items, setItems] = useState<Item[]>([])
+  const [pipelineId, setPipelineId] = useState<string | null>(null)
+  const [shareToken, setShareToken] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
   const [campaignPosts, setCampaignPosts] = useState<{ id: string; caption: string | null; scheduled_date: string | null; status: string | null; campaign_title: string }[]>([])
   const [view, setView] = useState<'cal' | 'list'>('cal')
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
@@ -239,17 +277,28 @@ export default function EmpirePipelinePage() {
   const [dayDetail, setDayDetail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
 
-  // Load from localStorage once on mount
+  // Load pipeline + items from Supabase
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(STORAGE_KEY)
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<Item>[]
-        // Backfill owner for items created before the field existed
-        setItems(parsed.map(x => ({ ...x, owner: x.owner ?? 'Unassigned' } as Item)))
+    (async () => {
+      const { data: pipeline, error: pErr } = await supabase
+        .from('pipelines')
+        .select('id, share_token')
+        .eq('slug', PIPELINE_SLUG)
+        .single()
+      if (pErr || !pipeline) {
+        alert('Pipeline not found. Run supabase-pipeline.sql in the Supabase SQL editor first.')
+        setLoaded(true)
+        return
       }
-    } catch { /* fine */ }
-    setLoaded(true)
+      setPipelineId(pipeline.id)
+      setShareToken(pipeline.share_token)
+      const { data: rows } = await supabase
+        .from('pipeline_items')
+        .select('id, title, status, post_date, build_deadline, platform, owner, notes')
+        .eq('pipeline_id', pipeline.id)
+      setItems((rows || []).map(r => rowToItem(r as Row)))
+      setLoaded(true)
+    })()
   }, [])
   // Also pull in posts from any Supabase campaign titled with "Empire" so Ruth can see the
   // already-approved content calendar on the same grid. These are read-only references.
@@ -269,11 +318,7 @@ export default function EmpirePipelinePage() {
     })()
   }, [])
 
-  // Persist on every change (after the initial load so we don't nuke saved data with empty state)
-  useEffect(() => {
-    if (!loaded) return
-    try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items)) } catch {}
-  }, [items, loaded])
+  // (Items persist directly through Supabase in saveItem / deleteItem below.)
 
   const visible = useMemo(() => filter === 'all' ? items : items.filter(i => i.status === filter), [items, filter])
   const byDate = useMemo(() => {
@@ -305,18 +350,43 @@ export default function EmpirePipelinePage() {
   function newItem(date: string | null = null) {
     setEditing({ id: '', title: '', status: 'brief', date, buildDeadline: null, platform: [], owner: 'Unassigned', notes: '' })
   }
-  function saveItem(it: Item) {
-    if (!it.title.trim()) return
-    setItems(p => {
-      if (!it.id) return [...p, { ...it, id: uid() }]
-      return p.map(x => x.id === it.id ? it : x)
-    })
+  async function saveItem(it: Item) {
+    if (!it.title.trim() || !pipelineId) return
+    const payload = itemToRowPayload(it, pipelineId)
+    if (!it.id) {
+      const { data, error } = await supabase.from('pipeline_items').insert(payload).select('id, title, status, post_date, build_deadline, platform, owner, notes').single()
+      if (error) { alert('Save failed: ' + error.message); return }
+      setItems(p => [...p, rowToItem(data as Row)])
+    } else {
+      const { error } = await supabase.from('pipeline_items').update(payload).eq('id', it.id)
+      if (error) { alert('Save failed: ' + error.message); return }
+      setItems(p => p.map(x => x.id === it.id ? it : x))
+    }
     setEditing(null)
   }
-  function deleteItem(id: string) {
+  async function deleteItem(id: string) {
     if (!confirm('Delete this item?')) return
+    const { error } = await supabase.from('pipeline_items').delete().eq('id', id)
+    if (error) { alert('Delete failed: ' + error.message); return }
     setItems(p => p.filter(x => x.id !== id))
     setEditing(null)
+  }
+  async function loadSeedData() {
+    if (!pipelineId) return
+    if (items.length > 0 && !confirm(`This will replace your ${items.length} current items with the seed data. Continue?`)) return
+    // Wipe current items, insert seed
+    await supabase.from('pipeline_items').delete().eq('pipeline_id', pipelineId)
+    const payloads = SEED_ITEMS.map(s => itemToRowPayload(s, pipelineId))
+    const { data, error } = await supabase.from('pipeline_items').insert(payloads).select('id, title, status, post_date, build_deadline, platform, owner, notes')
+    if (error) { alert('Seed failed: ' + error.message); return }
+    setItems((data || []).map(r => rowToItem(r as Row)))
+  }
+  async function copyShareLink() {
+    if (!shareToken) return
+    const url = `${window.location.origin}/pipeline/${PIPELINE_SLUG}/${shareToken}`
+    await navigator.clipboard.writeText(url)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1800)
   }
   function shiftMonth(delta: number) {
     setCursor(c => {
@@ -343,17 +413,23 @@ export default function EmpirePipelinePage() {
       <div className="max-w-6xl mx-auto px-4 pt-6 md:px-8 md:pt-10">
         <div className="flex items-start justify-between gap-3 mb-6">
           <div>
-            <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Pipeline · test</p>
+            <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Pipeline</p>
             <h1 className="text-2xl font-bold" style={{ color: PINK }}>Empire of the Sun</h1>
           </div>
           <div className="flex flex-col gap-2 items-end">
-            <button onClick={() => newItem(null)}
-              className="shrink-0 px-4 py-2 rounded-full text-sm font-semibold text-black"
-              style={{ backgroundColor: PINK }}>+ New</button>
-            <button onClick={() => {
-              if (items.length > 0 && !confirm(`This will replace your ${items.length} current items with the Dec 2026 seed data. Continue?`)) return
-              setItems(SEED_ITEMS.map(s => ({ ...s, id: uid() })))
-            }}
+            <div className="flex gap-2">
+              {shareToken && (
+                <button onClick={copyShareLink}
+                  className="shrink-0 px-4 py-2 rounded-full text-sm font-medium"
+                  style={{ border: `1px solid ${PINK}`, color: PINK }}>
+                  {copied ? '✓ Link copied' : '🔗 Copy client link'}
+                </button>
+              )}
+              <button onClick={() => newItem(null)}
+                className="shrink-0 px-4 py-2 rounded-full text-sm font-semibold text-black"
+                style={{ backgroundColor: PINK }}>+ New</button>
+            </div>
+            <button onClick={loadSeedData}
               className="shrink-0 text-[10px] px-2.5 py-1 rounded-full"
               style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>
               {items.length === 0 ? 'Load test data' : 'Reset to test data'}

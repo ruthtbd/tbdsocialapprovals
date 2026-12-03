@@ -1,0 +1,321 @@
+'use client'
+
+// Public read-only view of a pipeline, shared with a client via token link.
+// URL: /pipeline/<slug>/<share_token>
+// Validated server-side via /api/public-pipeline; this page just renders.
+
+import { use, useEffect, useMemo, useState } from 'react'
+
+type Status = 'brief' | 'progress' | 'approval' | 'done'
+type Item = {
+  id: string
+  title: string
+  status: Status
+  post_date: string | null
+  build_deadline: string | null
+  platform: string[]
+  owner: string
+  notes: string | null
+}
+type Pipeline = { slug: string; title: string; client_name: string | null; accent: string | null }
+
+const STATUS: Record<Status, { label: string; dot: string; bg: string; border: string; text: string }> = {
+  brief:    { label: 'To brief',     dot: '#3b82f6', bg: '#3b82f615', border: '#3b82f640', text: '#1e40af' },
+  progress: { label: 'In progress',  dot: '#eab308', bg: '#eab30815', border: '#eab30840', text: '#854d0e' },
+  approval: { label: 'Out for approval', dot: '#f6a7d7', bg: '#f6a7d715', border: '#f6a7d760', text: '#9d174d' },
+  done:     { label: 'Created',      dot: '#10b981', bg: '#10b98115', border: '#10b98140', text: '#065f46' },
+}
+
+function todayIso() { return new Date().toISOString().slice(0, 10) }
+function startOfMonth(y: number, m: number) { return new Date(y, m, 1) }
+function monthName(d: Date) { return d.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) }
+function formatShort(d: string | null) {
+  if (!d) return null
+  return new Date(d + 'T00:00:00').toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })
+}
+
+export default function PublicPipelinePage({ params }: { params: Promise<{ slug: string; token: string }> }) {
+  const { slug, token } = use(params)
+  const [pipeline, setPipeline] = useState<Pipeline | null>(null)
+  const [items, setItems] = useState<Item[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [view, setView] = useState<'cal' | 'list'>('cal')
+  const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
+  const [dayDetail, setDayDetail] = useState<string | null>(null)
+  const [detail, setDetail] = useState<Item | null>(null)
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await fetch(`/api/public-pipeline?slug=${encodeURIComponent(slug)}&token=${encodeURIComponent(token)}`)
+        if (!r.ok) { setError((await r.json().catch(() => ({}))).error || 'Not found'); return }
+        const body = await r.json()
+        setPipeline(body.pipeline)
+        setItems(body.items)
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Failed to load')
+      }
+    })()
+  }, [slug, token])
+
+  const accent = pipeline?.accent || '#f6a7d7'
+
+  const byDate = useMemo(() => {
+    const m = new Map<string, Item[]>()
+    for (const i of items) {
+      if (!i.post_date) continue
+      if (!m.has(i.post_date)) m.set(i.post_date, [])
+      m.get(i.post_date)!.push(i)
+    }
+    return m
+  }, [items])
+
+  const counts = useMemo(() => {
+    const c: Record<Status, number> = { brief: 0, progress: 0, approval: 0, done: 0 }
+    items.forEach(i => { c[i.status]++ })
+    return c
+  }, [items])
+
+  if (error) return (
+    <div className="min-h-screen flex items-center justify-center p-6 text-center" style={{ backgroundColor: '#fff', color: '#000' }}>
+      <div>
+        <h1 className="text-2xl font-bold mb-2">Link not valid</h1>
+        <p className="text-sm" style={{ color: '#666' }}>{error}</p>
+        <p className="text-xs mt-4" style={{ color: '#aaa' }}>If you expected to see a pipeline here, ask the sender for an updated link.</p>
+      </div>
+    </div>
+  )
+  if (!pipeline) return <div className="min-h-screen p-10 text-sm" style={{ color: '#888' }}>Loading…</div>
+
+  // Build 6-row grid, Monday-start
+  const first = startOfMonth(cursor.y, cursor.m)
+  const firstWeekday = first.getDay()
+  const monOffset = firstWeekday === 0 ? 6 : firstWeekday - 1
+  const daysInMonth = new Date(cursor.y, cursor.m + 1, 0).getDate()
+  const cells: (number | null)[] = Array.from({ length: monOffset }, () => null)
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d)
+  while (cells.length % 7 !== 0) cells.push(null)
+  const today = todayIso()
+
+  function shiftMonth(delta: number) {
+    setCursor(c => {
+      const m = c.m + delta
+      const y = c.y + Math.floor(m / 12)
+      const nm = ((m % 12) + 12) % 12
+      return { y, m: nm }
+    })
+  }
+
+  return (
+    <div className="min-h-screen pb-10" style={{ backgroundColor: '#fff', color: '#000' }}>
+      <div className="max-w-6xl mx-auto px-4 pt-6 md:px-8 md:pt-10">
+        <div className="mb-6">
+          <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Content pipeline · view-only</p>
+          <h1 className="text-2xl font-bold" style={{ color: accent }}>{pipeline.title}</h1>
+          {pipeline.client_name && <p className="text-sm mt-0.5" style={{ color: '#666' }}>{pipeline.client_name}</p>}
+        </div>
+
+        <div className="grid grid-cols-4 gap-2 mb-5">
+          {(['brief', 'progress', 'approval', 'done'] as Status[]).map(s => {
+            const cfg = STATUS[s]
+            return (
+              <div key={s} className="rounded-xl p-2.5"
+                style={{ backgroundColor: cfg.bg, border: `1px solid ${cfg.border}` }}>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cfg.dot }} />
+                  <span className="text-lg font-bold" style={{ color: cfg.text }}>{counts[s]}</span>
+                </div>
+                <div className="text-[10px] mt-0.5 leading-tight" style={{ color: cfg.text }}>{cfg.label}</div>
+              </div>
+            )
+          })}
+        </div>
+
+        <div className="flex gap-1 mb-5">
+          {(['cal', 'list'] as const).map(v => (
+            <button key={v} onClick={() => setView(v)}
+              className="px-4 py-1.5 rounded-full text-xs font-medium"
+              style={view === v
+                ? { backgroundColor: accent, color: '#000' }
+                : { color: '#666', border: '1px solid rgba(0,0,0,0.08)' }}>
+              {v === 'cal' ? '📅 Calendar' : '≡ List'}
+            </button>
+          ))}
+        </div>
+
+        {view === 'cal' ? (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <button onClick={() => shiftMonth(-1)} className="w-9 h-9 rounded-full flex items-center justify-center" style={{ border: '1px solid rgba(0,0,0,0.1)' }}>←</button>
+              <h2 className="text-sm font-semibold">{monthName(first)}</h2>
+              <button onClick={() => shiftMonth(1)} className="w-9 h-9 rounded-full flex items-center justify-center" style={{ border: '1px solid rgba(0,0,0,0.1)' }}>→</button>
+            </div>
+            <div className="grid grid-cols-7 gap-0.5 mb-1">
+              {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+                <div key={i} className="text-[10px] uppercase tracking-widest text-center py-1" style={{ color: '#888' }}>{d}</div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-0.5">
+              {cells.map((d, i) => {
+                if (d === null) return <div key={`b${i}`} className="aspect-square rounded-md" style={{ border: '1px dashed rgba(0,0,0,0.05)' }} />
+                const key = `${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+                const dayItems = byDate.get(key) || []
+                const isToday = key === today
+                return (
+                  <button key={key} onClick={() => dayItems.length > 0 && setDayDetail(key)}
+                    className="rounded-lg p-2 relative overflow-hidden text-left flex flex-col gap-1.5"
+                    style={{
+                      minHeight: '150px',
+                      border: `1px solid ${isToday ? accent : 'rgba(0,0,0,0.08)'}`,
+                      backgroundColor: isToday ? `${accent}08` : '#fff',
+                      cursor: dayItems.length > 0 ? 'pointer' : 'default',
+                    }}>
+                    <div className="text-sm font-semibold leading-none" style={{ color: isToday ? accent : '#333' }}>{d}</div>
+                    <div className="flex flex-col gap-1 flex-1 overflow-hidden">
+                      {dayItems.slice(0, 3).map(it => {
+                        const cfg = STATUS[it.status]
+                        return (
+                          <div key={it.id} className="rounded px-1.5 py-1 text-[11px] leading-snug"
+                            style={{
+                              backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}`,
+                              display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                            }}>
+                            {it.title}
+                          </div>
+                        )
+                      })}
+                      {dayItems.length > 3 && (
+                        <div className="text-[10px] px-0.5 font-medium" style={{ color: accent }}>
+                          +{dayItems.length - 3} more
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+
+            <h3 className="text-xs uppercase tracking-widest mt-6 mb-2" style={{ color: '#888' }}>This month</h3>
+            <ItemList items={items.filter(i => i.post_date && i.post_date.startsWith(`${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}`))} onOpen={setDetail} />
+            {items.filter(i => !i.post_date).length > 0 && (
+              <>
+                <h3 className="text-xs uppercase tracking-widest mt-6 mb-2" style={{ color: '#888' }}>No date yet</h3>
+                <ItemList items={items.filter(i => !i.post_date)} onOpen={setDetail} />
+              </>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-5">
+            {(['brief', 'progress', 'approval', 'done'] as Status[]).map(s => {
+              const group = items.filter(i => i.status === s)
+              if (!group.length) return null
+              const cfg = STATUS[s]
+              return (
+                <div key={s}>
+                  <h3 className="text-xs uppercase tracking-widest mb-2 flex items-center gap-1.5" style={{ color: cfg.text }}>
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: cfg.dot }} />
+                    {cfg.label} ({group.length})
+                  </h3>
+                  <ItemList items={group} onOpen={setDetail} />
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {dayDetail && (
+        <DaySheet dateKey={dayDetail} items={byDate.get(dayDetail) || []}
+          onPickItem={(it) => { setDayDetail(null); setDetail(it) }}
+          onClose={() => setDayDetail(null)} />
+      )}
+      {detail && <DetailSheet item={detail} accent={accent} onClose={() => setDetail(null)} />}
+
+      <p className="text-center text-[10px] mt-10" style={{ color: '#aaa' }}>
+        Shared with you by The Break Digital · view-only
+      </p>
+    </div>
+  )
+}
+
+function ItemList({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void }) {
+  const sorted = [...items].sort((a, b) => (a.post_date || '9999').localeCompare(b.post_date || '9999'))
+  return (
+    <div className="space-y-2">
+      {sorted.map(it => {
+        const cfg = STATUS[it.status]
+        return (
+          <button key={it.id} onClick={() => onOpen(it)}
+            className="w-full rounded-xl p-3 flex items-start gap-3 text-left"
+            style={{ backgroundColor: '#fff', border: `1px solid ${cfg.border}` }}>
+            <span className="shrink-0 w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: cfg.dot }} />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium" style={{ color: '#000' }}>{it.title}</p>
+              <p className="text-xs mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5" style={{ color: '#666' }}>
+                {it.post_date && <span>📅 {formatShort(it.post_date)}</span>}
+                {it.platform.length > 0 && <span>{it.platform.join(' · ')}</span>}
+              </p>
+            </div>
+            <span className="shrink-0 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full"
+              style={{ backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}` }}>
+              {cfg.label}
+            </span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function DaySheet({ dateKey, items, onPickItem, onClose }: {
+  dateKey: string; items: Item[]; onPickItem: (i: Item) => void; onClose: () => void
+}) {
+  const label = new Date(dateKey + 'T00:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  return (
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 md:p-6 space-y-3 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Day plan</p>
+            <h2 className="text-lg font-bold">{label}</h2>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 rounded-full" style={{ color: '#888' }}>✕</button>
+        </div>
+        <ItemList items={items} onOpen={onPickItem} />
+      </div>
+    </div>
+  )
+}
+
+function DetailSheet({ item, accent, onClose }: { item: Item; accent: string; onClose: () => void }) {
+  const cfg = STATUS[item.status]
+  return (
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 md:p-6 space-y-3 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full inline-block mb-2"
+              style={{ backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}` }}>
+              {cfg.label}
+            </span>
+            <h2 className="text-lg font-bold" style={{ color: accent }}>{item.title}</h2>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 rounded-full" style={{ color: '#888' }}>✕</button>
+        </div>
+        <div className="space-y-2 text-sm">
+          {item.post_date && <p><span style={{ color: '#888' }}>📅 Post date:</span> {formatShort(item.post_date)}</p>}
+          {item.build_deadline && <p><span style={{ color: '#888' }}>🛠 Build by:</span> {formatShort(item.build_deadline)}</p>}
+          {item.owner !== 'Unassigned' && <p><span style={{ color: '#888' }}>👤 Owner:</span> {item.owner}</p>}
+          {item.platform.length > 0 && <p><span style={{ color: '#888' }}>Platforms:</span> {item.platform.join(' · ')}</p>}
+        </div>
+        {item.notes && (
+          <div className="rounded-xl p-3 text-sm whitespace-pre-wrap" style={{ backgroundColor: 'rgba(0,0,0,0.03)', color: '#333' }}>
+            {item.notes}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
