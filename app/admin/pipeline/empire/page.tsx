@@ -305,6 +305,10 @@ export default function EmpirePipelinePage() {
   const [newRef, setNewRef] = useState<{ label: string; url: string; category: string; notes: string }>({ label: '', url: '', category: 'style', notes: '' })
   const [viewers, setViewers] = useState<{ id: string; email: string }[]>([])
   const [newViewerEmail, setNewViewerEmail] = useState('')
+  const [bulkOpen, setBulkOpen] = useState(false)
+  const [bulkText, setBulkText] = useState('')
+  const [bulkPreview, setBulkPreview] = useState<Omit<Item, 'id'>[] | null>(null)
+  const [bulkSaving, setBulkSaving] = useState(false)
 
   // Load pipeline + items from Supabase
   useEffect(() => {
@@ -450,6 +454,69 @@ export default function EmpirePipelinePage() {
     setCopied(true)
     setTimeout(() => setCopied(false), 1800)
   }
+
+  // Parse a pasted block of lines into draft items. Very forgiving — tries a few formats:
+  //   "Feb 19 - Spark Arena // Auckland, NZ"
+  //   "2027-02-19 | Spark Arena — Auckland, NZ"
+  //   "Feb 19 — Spark Arena // Auckland, NZ"
+  // Default status: brief · default owner: Pete · platform: none. Edit per row after.
+  function parseBulk(text: string): Omit<Item, 'id'>[] {
+    const months: Record<string, number> = {
+      jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+    }
+    const defaultYear = new Date().getFullYear() + 1 // if year not given, assume next year (safer for forward-looking items)
+    const out: Omit<Item, 'id'>[] = []
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim().replace(/^[-*·•]\s*/, '')
+      if (!line) continue
+      let date: string | null = null
+      let rest = line
+
+      // Try ISO date at start
+      const iso = line.match(/^(\d{4}-\d{2}-\d{2})\b[\s\-|·—]*(.*)$/)
+      if (iso) {
+        date = iso[1]; rest = iso[2]
+      } else {
+        // Try "Mon DD" or "Mon DD YYYY"
+        const m = line.match(/^(\w{3,9})\s+(\d{1,2})(?:\s+(\d{4}))?\b[\s\-|·—]*(.*)$/)
+        if (m) {
+          const monthIdx = months[m[1].slice(0, 3).toLowerCase()]
+          if (monthIdx !== undefined) {
+            const d = parseInt(m[2], 10)
+            const y = m[3] ? parseInt(m[3], 10) : defaultYear
+            date = `${y}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
+            rest = m[4]
+          }
+        }
+      }
+      // Build title from "rest". Prefer " // " as venue/city split; render as "Venue — City".
+      let title = rest
+        .replace(/\s*\/\/\s*/g, ' — ')
+        .replace(/\s{2,}/g, ' ')
+        .trim()
+      if (!title) continue
+      out.push({
+        title,
+        status: 'brief',
+        date,
+        buildDeadline: null,
+        platform: [],
+        owner: 'Pete',
+        notes: '',
+      })
+    }
+    return out
+  }
+  async function saveBulk() {
+    if (!pipelineId || !bulkPreview?.length) return
+    setBulkSaving(true)
+    const payloads = bulkPreview.map(it => itemToRowPayload(it, pipelineId))
+    const { data, error } = await supabase.from('pipeline_items').insert(payloads).select('id, title, status, post_date, build_deadline, platform, owner, notes')
+    setBulkSaving(false)
+    if (error) { alert('Bulk add failed: ' + error.message); return }
+    setItems(p => [...p, ...(data || []).map(r => rowToItem(r as Row))])
+    setBulkText(''); setBulkPreview(null); setBulkOpen(false)
+  }
   async function addViewer() {
     if (!pipelineId) return
     const em = newViewerEmail.trim().toLowerCase()
@@ -494,11 +561,16 @@ export default function EmpirePipelinePage() {
             <h1 className="text-2xl font-bold" style={{ color: PINK }}>Empire of the Sun</h1>
           </div>
           <div className="flex flex-col gap-2 items-end">
-            <div className="flex gap-2">
+            <div className="flex gap-2 flex-wrap justify-end">
               <button onClick={copyShareLink}
                 className="shrink-0 px-4 py-2 rounded-full text-sm font-medium"
                 style={{ border: `1px solid ${PINK}`, color: PINK }}>
                 {copied ? '✓ Link copied' : '🔗 Copy client link'}
+              </button>
+              <button onClick={() => { setBulkText(''); setBulkPreview(null); setBulkOpen(true) }}
+                className="shrink-0 px-4 py-2 rounded-full text-sm font-medium"
+                style={{ border: '1px solid rgba(0,0,0,0.15)', color: '#333' }}>
+                📋 Bulk add
               </button>
               <button onClick={() => newItem(null)}
                 className="shrink-0 px-4 py-2 rounded-full text-sm font-semibold text-black"
@@ -727,6 +799,20 @@ export default function EmpirePipelinePage() {
       {/* Edit modal — bottom sheet on mobile, centered on desktop */}
       {editing && (
         <EditModal item={editing} onSave={saveItem} onDelete={editing.id ? () => deleteItem(editing.id) : undefined} onClose={() => setEditing(null)} />
+      )}
+
+      {/* Bulk-add modal — paste a list, review, save */}
+      {bulkOpen && (
+        <BulkAddModal
+          text={bulkText}
+          setText={setBulkText}
+          preview={bulkPreview}
+          setPreview={setBulkPreview}
+          parse={parseBulk}
+          saving={bulkSaving}
+          onSave={saveBulk}
+          onClose={() => { setBulkOpen(false); setBulkPreview(null) }}
+        />
       )}
 
       <p className="fixed bottom-2 left-0 right-0 text-center text-[10px]" style={{ color: '#aaa' }}>
@@ -1096,6 +1182,81 @@ function ViewersEditor({ viewers, newEmail, setNewEmail, onAdd, onDelete, slug }
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+function BulkAddModal({ text, setText, preview, setPreview, parse, saving, onSave, onClose }: {
+  text: string
+  setText: (v: string) => void
+  preview: Omit<Item, 'id'>[] | null
+  setPreview: (v: Omit<Item, 'id'>[] | null) => void
+  parse: (t: string) => Omit<Item, 'id'>[]
+  saving: boolean
+  onSave: () => void
+  onClose: () => void
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="w-full md:max-w-2xl bg-white rounded-t-3xl md:rounded-3xl p-5 md:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <h2 className="text-lg font-bold">Bulk add to calendar</h2>
+            <p className="text-xs mt-0.5" style={{ color: '#888' }}>One item per line. Date + title, separated by a dash, pipe, or em-dash.</p>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 rounded-full" style={{ color: '#888' }}>✕</button>
+        </div>
+
+        <div>
+          <label className="text-xs uppercase tracking-widest block mb-1.5" style={{ color: '#888' }}>Paste your list</label>
+          <textarea value={text} onChange={e => setText(e.target.value)}
+            rows={8}
+            placeholder={`Feb 19 - Spark Arena // Auckland, NZ\nFeb 21 - Riverstage // Brisbane, AUS\n2027-03-28 | Tecate Pal Norte // Monterrey, MX`}
+            className="w-full rounded-xl px-3 py-2.5 text-sm font-mono"
+            style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)' }} />
+          <p className="text-[11px] mt-1" style={{ color: '#888' }}>
+            Accepts <code>Feb 19 - ...</code>, <code>Feb 19 2027 - ...</code>, or <code>2027-02-19 | ...</code>. Year defaults to {new Date().getFullYear() + 1}. Status brief · owner Pete.
+          </p>
+        </div>
+
+        <div className="flex gap-2">
+          <button onClick={() => setPreview(parse(text))}
+            disabled={!text.trim()}
+            className="px-4 py-2 rounded-full text-sm font-medium disabled:opacity-40"
+            style={{ border: '1px solid rgba(0,0,0,0.15)', color: '#333' }}>
+            Preview
+          </button>
+          {preview && preview.length > 0 && (
+            <button onClick={onSave} disabled={saving}
+              className="px-4 py-2 rounded-full text-sm font-semibold text-black disabled:opacity-40"
+              style={{ backgroundColor: PINK }}>
+              {saving ? 'Adding…' : `Add ${preview.length} to calendar`}
+            </button>
+          )}
+        </div>
+
+        {preview && preview.length === 0 && (
+          <p className="text-sm" style={{ color: '#ef4444' }}>Couldn&apos;t parse any items — check the format.</p>
+        )}
+
+        {preview && preview.length > 0 && (
+          <div>
+            <p className="text-xs uppercase tracking-widest mb-2" style={{ color: '#888' }}>Preview ({preview.length})</p>
+            <div className="space-y-1.5 max-h-80 overflow-y-auto">
+              {preview.map((it, i) => (
+                <div key={i} className="rounded-xl px-3 py-2 text-sm flex items-center gap-3"
+                  style={{ border: '1px solid rgba(0,0,0,0.08)' }}>
+                  <span className="text-xs font-mono shrink-0" style={{ color: PINK, minWidth: '88px' }}>
+                    {it.date || 'No date'}
+                  </span>
+                  <span className="flex-1 min-w-0 truncate">{it.title}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
