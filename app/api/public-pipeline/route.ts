@@ -27,14 +27,22 @@ export async function GET(req: Request) {
   if (pErr || !pipeline) return NextResponse.json({ error: 'not found' }, { status: 404 })
   if (pipeline.share_token !== token) return NextResponse.json({ error: 'invalid token' }, { status: 403 })
 
-  const { data: items } = await supabase
-    .from('pipeline_items')
-    .select('id, title, status, post_date, build_deadline, platform, owner, notes')
-    .eq('pipeline_id', pipeline.id)
-    .order('post_date', { ascending: true, nullsFirst: false })
+  const [{ data: items }, { data: references }] = await Promise.all([
+    supabase
+      .from('pipeline_items')
+      .select('id, title, status, post_date, build_deadline, platform, owner, notes')
+      .eq('pipeline_id', pipeline.id)
+      .order('post_date', { ascending: true, nullsFirst: false }),
+    supabase
+      .from('pipeline_references')
+      .select('id, label, url, category, notes, position')
+      .eq('pipeline_id', pipeline.id)
+      .order('position', { ascending: true }),
+  ])
 
   return NextResponse.json({
     pipeline: { slug: pipeline.slug, title: pipeline.title, client_name: pipeline.client_name, accent: pipeline.accent },
     items: items || [],
+    references: references || [],
   })
 }

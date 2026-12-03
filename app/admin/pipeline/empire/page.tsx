@@ -276,6 +276,9 @@ export default function EmpirePipelinePage() {
   const [editing, setEditing] = useState<Item | null>(null)
   const [dayDetail, setDayDetail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const [tab, setTab] = useState<'plan' | 'vibes'>('plan')
+  const [references, setReferences] = useState<{ id: string; label: string; url: string; category: string | null; notes: string | null; position: number }[]>([])
+  const [newRef, setNewRef] = useState<{ label: string; url: string; category: string }>({ label: '', url: '', category: 'style' })
 
   // Load pipeline + items from Supabase
   useEffect(() => {
@@ -297,9 +300,36 @@ export default function EmpirePipelinePage() {
         .select('id, title, status, post_date, build_deadline, platform, owner, notes')
         .eq('pipeline_id', pipeline.id)
       setItems((rows || []).map(r => rowToItem(r as Row)))
+      const { data: refs } = await supabase
+        .from('pipeline_references')
+        .select('id, label, url, category, notes, position')
+        .eq('pipeline_id', pipeline.id)
+        .order('position', { ascending: true })
+      setReferences(refs || [])
       setLoaded(true)
     })()
   }, [])
+
+  async function addReference() {
+    if (!pipelineId || !newRef.label.trim() || !newRef.url.trim()) return
+    const position = (references[references.length - 1]?.position || 0) + 1
+    const { data, error } = await supabase.from('pipeline_references').insert({
+      pipeline_id: pipelineId,
+      label: newRef.label.trim(),
+      url: newRef.url.trim(),
+      category: newRef.category || null,
+      position,
+    }).select('id, label, url, category, notes, position').single()
+    if (error) { alert('Add failed: ' + error.message); return }
+    setReferences(p => [...p, data])
+    setNewRef({ label: '', url: '', category: newRef.category })
+  }
+  async function deleteReference(id: string) {
+    if (!confirm('Delete this vibe?')) return
+    const { error } = await supabase.from('pipeline_references').delete().eq('id', id)
+    if (error) { alert('Delete failed: ' + error.message); return }
+    setReferences(p => p.filter(r => r.id !== id))
+  }
   // Also pull in posts from any Supabase campaign titled with "Empire" so Ruth can see the
   // already-approved content calendar on the same grid. These are read-only references.
   useEffect(() => {
@@ -437,6 +467,26 @@ export default function EmpirePipelinePage() {
           </div>
         </div>
 
+        {/* Tab switcher: Plan | Vibes */}
+        <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
+          {([
+            { id: 'plan' as const, label: '📅 Plan' },
+            { id: 'vibes' as const, label: '🎨 Vibes', count: references.length },
+          ]).map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
+              style={tab === t.id
+                ? { borderColor: PINK, color: '#000' }
+                : { borderColor: 'transparent', color: '#888' }}>
+              {t.label}{t.count !== undefined ? ` (${t.count})` : ''}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'vibes' ? (
+          <VibesEditor refs={references} newRef={newRef} setNewRef={setNewRef} onAdd={addReference} onDelete={deleteReference} />
+        ) : (
+          <>
         {/* Status counts — tappable filter chips */}
         <div className="grid grid-cols-4 gap-2 mb-5">
           {(['brief', 'progress', 'approval', 'done'] as Status[]).map(s => {
@@ -583,6 +633,8 @@ export default function EmpirePipelinePage() {
               </div>
             )}
           </div>
+        )}
+          </>
         )}
       </div>
 
@@ -835,6 +887,87 @@ function EditModal({ item, onSave, onDelete, onClose }: {
           )}
         </div>
       </div>
+    </div>
+  )
+}
+
+type Ref = { id: string; label: string; url: string; category: string | null; notes: string | null; position: number }
+
+function VibesEditor({ refs, newRef, setNewRef, onAdd, onDelete }: {
+  refs: Ref[]
+  newRef: { label: string; url: string; category: string }
+  setNewRef: (v: { label: string; url: string; category: string }) => void
+  onAdd: () => void
+  onDelete: (id: string) => void
+}) {
+  const groups = new Map<string, Ref[]>()
+  for (const r of refs) {
+    const k = r.category || 'Other'
+    if (!groups.has(k)) groups.set(k, [])
+    groups.get(k)!.push(r)
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Add new vibe */}
+      <div className="rounded-2xl p-4 space-y-2" style={{ border: '1px solid rgba(0,0,0,0.08)', backgroundColor: '#fafafa' }}>
+        <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Add a vibe</p>
+        <div className="grid gap-2 md:grid-cols-[1fr_1fr_140px_auto]">
+          <input value={newRef.label} onChange={e => setNewRef({ ...newRef, label: e.target.value })}
+            placeholder="Label (e.g. Stutter videos)"
+            className="rounded-xl px-3 py-2 text-sm"
+            style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }} />
+          <input value={newRef.url} onChange={e => setNewRef({ ...newRef, url: e.target.value })}
+            placeholder="https://…"
+            className="rounded-xl px-3 py-2 text-sm"
+            style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }} />
+          <select value={newRef.category} onChange={e => setNewRef({ ...newRef, category: e.target.value })}
+            className="rounded-xl px-3 py-2 text-sm"
+            style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }}>
+            <option value="style">Style</option>
+            <option value="resource">Resource</option>
+            <option value="press">Press</option>
+            <option value="">Other</option>
+          </select>
+          <button onClick={onAdd}
+            disabled={!newRef.label.trim() || !newRef.url.trim()}
+            className="px-4 py-2 rounded-xl text-sm font-semibold text-black disabled:opacity-40"
+            style={{ backgroundColor: PINK }}>Add</button>
+        </div>
+      </div>
+
+      {refs.length === 0 ? (
+        <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No vibes yet — add one above.</p>
+      ) : (
+        [...groups.entries()].map(([cat, list]) => (
+          <div key={cat}>
+            <h3 className="text-xs uppercase tracking-widest mb-3" style={{ color: '#888' }}>
+              {cat === 'style' ? 'Style references' : cat === 'resource' ? 'Resources' : cat === 'press' ? 'Press' : cat}
+            </h3>
+            <div className="grid gap-2 md:grid-cols-2">
+              {list.map(r => {
+                let host = r.url
+                try { host = new URL(r.url).hostname.replace('www.', '') } catch {}
+                return (
+                  <div key={r.id} className="rounded-xl p-3 flex items-start gap-3"
+                    style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.08)' }}>
+                    <a href={r.url} target="_blank" rel="noreferrer" className="flex items-start gap-3 flex-1 min-w-0 hover:opacity-80">
+                      <span className="shrink-0 text-lg">🔗</span>
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-medium" style={{ color: '#000' }}>{r.label}</p>
+                        <p className="text-xs mt-0.5 truncate" style={{ color: PINK }}>{host}</p>
+                      </div>
+                    </a>
+                    <button onClick={() => onDelete(r.id)}
+                      className="shrink-0 text-xs px-2 py-1 rounded-full"
+                      style={{ color: '#888', border: '1px solid rgba(0,0,0,0.1)' }}>✕</button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        ))
+      )}
     </div>
   )
 }

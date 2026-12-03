@@ -18,6 +18,7 @@ type Item = {
   notes: string | null
 }
 type Pipeline = { slug: string; title: string; client_name: string | null; accent: string | null }
+type Reference = { id: string; label: string; url: string; category: string | null; notes: string | null; position: number }
 
 const STATUS: Record<Status, { label: string; dot: string; bg: string; border: string; text: string }> = {
   brief:    { label: 'To brief',     dot: '#3b82f6', bg: '#3b82f615', border: '#3b82f640', text: '#1e40af' },
@@ -38,7 +39,9 @@ export default function PublicPipelinePage({ params }: { params: Promise<{ slug:
   const { slug, token } = use(params)
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [items, setItems] = useState<Item[]>([])
+  const [references, setReferences] = useState<Reference[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [tab, setTab] = useState<'plan' | 'vibes'>('plan')
   const [view, setView] = useState<'cal' | 'list'>('cal')
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [dayDetail, setDayDetail] = useState<string | null>(null)
@@ -52,6 +55,7 @@ export default function PublicPipelinePage({ params }: { params: Promise<{ slug:
         const body = await r.json()
         setPipeline(body.pipeline)
         setItems(body.items)
+        setReferences(body.references || [])
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Failed to load')
       }
@@ -115,6 +119,25 @@ export default function PublicPipelinePage({ params }: { params: Promise<{ slug:
           {pipeline.client_name && <p className="text-sm mt-0.5" style={{ color: '#666' }}>{pipeline.client_name}</p>}
         </div>
 
+        <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
+          {([
+            { id: 'plan' as const, label: '📅 Plan' },
+            { id: 'vibes' as const, label: '🎨 Vibes', count: references.length },
+          ]).map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
+              style={tab === t.id
+                ? { borderColor: accent, color: '#000' }
+                : { borderColor: 'transparent', color: '#888' }}>
+              {t.label}{t.count !== undefined ? ` (${t.count})` : ''}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'vibes' ? (
+          <VibesPanel references={references} accent={accent} />
+        ) : (
+          <>
         <div className="grid grid-cols-4 gap-2 mb-5">
           {(['brief', 'progress', 'approval', 'done'] as Status[]).map(s => {
             const cfg = STATUS[s]
@@ -222,6 +245,8 @@ export default function PublicPipelinePage({ params }: { params: Promise<{ slug:
             })}
           </div>
         )}
+          </>
+        )}
       </div>
 
       {dayDetail && (
@@ -284,6 +309,44 @@ function DaySheet({ dateKey, items, onPickItem, onClose }: {
         </div>
         <ItemList items={items} onOpen={onPickItem} />
       </div>
+    </div>
+  )
+}
+
+function VibesPanel({ references, accent }: { references: Reference[]; accent: string }) {
+  if (references.length === 0) {
+    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No vibes added yet.</p>
+  }
+  // Group by category (nullable)
+  const groups = new Map<string, Reference[]>()
+  for (const r of references) {
+    const k = r.category || 'Other'
+    if (!groups.has(k)) groups.set(k, [])
+    groups.get(k)!.push(r)
+  }
+  return (
+    <div className="space-y-6">
+      {[...groups.entries()].map(([cat, refs]) => (
+        <div key={cat}>
+          <h3 className="text-xs uppercase tracking-widest mb-3" style={{ color: '#888' }}>
+            {cat === 'style' ? 'Style references' : cat === 'resource' ? 'Resources' : cat}
+          </h3>
+          <div className="grid gap-2 md:grid-cols-2">
+            {refs.map(r => (
+              <a key={r.id} href={r.url} target="_blank" rel="noreferrer"
+                className="rounded-xl p-3 flex items-start gap-3 transition-opacity hover:opacity-80"
+                style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.08)' }}>
+                <span className="shrink-0 text-lg">🔗</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-medium" style={{ color: '#000' }}>{r.label}</p>
+                  <p className="text-xs mt-0.5 truncate" style={{ color: accent }}>{new URL(r.url).hostname.replace('www.', '')}</p>
+                  {r.notes && <p className="text-xs mt-1" style={{ color: '#666' }}>{r.notes}</p>}
+                </div>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
     </div>
   )
 }
