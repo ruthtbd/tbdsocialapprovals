@@ -7,10 +7,11 @@ create table if not exists pipeline_viewers (
   id          uuid primary key default gen_random_uuid(),
   pipeline_id uuid not null references pipelines(id) on delete cascade,
   email       text not null,
-  created_at  timestamptz not null default now(),
-  unique (pipeline_id, lower(email))
+  created_at  timestamptz not null default now()
 );
 
+create unique index if not exists pipeline_viewers_unique_idx
+  on pipeline_viewers(pipeline_id, lower(email));
 create index if not exists pipeline_viewers_email_idx on pipeline_viewers(lower(email));
 
 alter table pipeline_viewers enable row level security;
