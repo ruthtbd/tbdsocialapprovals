@@ -276,7 +276,7 @@ export default function EmpirePipelinePage() {
   const [editing, setEditing] = useState<Item | null>(null)
   const [dayDetail, setDayDetail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [tab, setTab] = useState<'plan' | 'vibes' | 'viewers'>('plan')
+  const [tab, setTab] = useState<'plan' | 'vibes'>('plan')
   const [references, setReferences] = useState<{ id: string; label: string; url: string; category: string | null; notes: string | null; position: number }[]>([])
   const [newRef, setNewRef] = useState<{ label: string; url: string; category: string }>({ label: '', url: '', category: 'style' })
   const [viewers, setViewers] = useState<{ id: string; email: string }[]>([])
@@ -487,12 +487,40 @@ export default function EmpirePipelinePage() {
           </div>
         </div>
 
-        {/* Tab switcher: Plan | Vibes | Viewers */}
+        {/* Viewers allowlist — persistent panel, same as Reviewers on a campaign */}
+        <div className="rounded-2xl p-4 mb-5" style={{ border: '1px solid rgba(0,0,0,0.08)', backgroundColor: '#fafafa' }}>
+          <div className="flex items-center justify-between mb-2">
+            <div>
+              <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Viewers</p>
+              <p className="text-[11px]" style={{ color: '#888' }}>Each client signs in at <span className="font-mono">/pipeline/{PIPELINE_SLUG}</span> with their email. Only emails below can see it.</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5 mb-3">
+            {viewers.map(v => (
+              <span key={v.id} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full"
+                style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }}>
+                {v.email}
+                <button onClick={() => deleteViewer(v.id)} style={{ color: '#aaa' }} aria-label="Remove">✕</button>
+              </span>
+            ))}
+            {viewers.length === 0 && <span className="text-xs italic" style={{ color: '#aaa' }}>No viewers yet.</span>}
+          </div>
+          <form onSubmit={e => { e.preventDefault(); addViewer() }} className="flex gap-2">
+            <input type="email" value={newViewerEmail} onChange={e => setNewViewerEmail(e.target.value)}
+              placeholder="client@email.com"
+              className="flex-1 rounded-xl px-3 py-2 text-sm"
+              style={{ backgroundColor: '#fff', border: '1px solid rgba(0,0,0,0.1)' }} />
+            <button type="submit" disabled={!newViewerEmail.trim()}
+              className="px-4 py-2 rounded-xl text-sm font-semibold text-black disabled:opacity-40"
+              style={{ backgroundColor: PINK }}>+ Add</button>
+          </form>
+        </div>
+
+        {/* Tab switcher: Plan | Vibes */}
         <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
             { id: 'vibes' as const, label: '🎨 Vibes', count: references.length },
-            { id: 'viewers' as const, label: '👥 Viewers', count: viewers.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
               className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
@@ -506,8 +534,6 @@ export default function EmpirePipelinePage() {
 
         {tab === 'vibes' ? (
           <VibesEditor refs={references} newRef={newRef} setNewRef={setNewRef} onAdd={addReference} onDelete={deleteReference} />
-        ) : tab === 'viewers' ? (
-          <ViewersEditor viewers={viewers} newEmail={newViewerEmail} setNewEmail={setNewViewerEmail} onAdd={addViewer} onDelete={deleteViewer} slug={PIPELINE_SLUG} />
         ) : (
           <>
         {/* Status counts — tappable filter chips */}
