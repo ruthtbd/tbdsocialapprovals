@@ -193,6 +193,18 @@ const SEED_ITEMS: Omit<Item, 'id'>[] = [
     notes: 'AUS/NZ Afterlife (Feb 19 – Mar 6), Pal Norte 28 Mar, Coachella Apr 11 + 18, Sand In My Boots 21–23 May. Santa Barbara Bowl Apr 14 + Bill Graham Apr 15 TBC.',
   },
 
+  // ───── Show-day markers (every Empire date on the calendar) ─────
+  showDay({ city: 'Auckland, NZ',     venue: 'Spark Arena',            date: '2027-02-19' }),
+  showDay({ city: 'Brisbane, AUS',    venue: 'Riverstage',             date: '2027-02-21' }),
+  showDay({ city: 'Sydney, AUS',      venue: 'Afterpay',               date: '2027-02-25' }),
+  showDay({ city: 'Melbourne, AUS',   venue: 'Sidney Meyer Music Bowl', date: '2027-02-27' }),
+  showDay({ city: 'Adelaide, AUS',    venue: 'AEC Arena',              date: '2027-03-02' }),
+  showDay({ city: 'Perth, AUS',       venue: 'RAC Arena',              date: '2027-03-06' }),
+  showDay({ city: 'Monterrey, MX',    venue: 'Tecate Pal Norte',       date: '2027-03-28' }),
+  showDay({ city: 'Indio, CA',        venue: 'Coachella (W1)',         date: '2027-04-11' }),
+  showDay({ city: 'Indio, CA',        venue: 'Coachella (W2)',         date: '2027-04-18' }),
+  showDay({ city: 'Gulf Shores, AL',  venue: 'Sand In My Boots',       date: '2027-05-23' }),
+
   // ───── AUS/NZ per-show content (pattern copied from Luis' NA tour checklist) ─────
   // Per show: show-day Story moment, then post-show recap reel + fan interview cutdown
   // the next day (16h turnaround), then VIP/meet & greet edit a day after that.
@@ -200,10 +212,22 @@ const SEED_ITEMS: Omit<Item, 'id'>[] = [
   ...showContent({ city: 'Auckland',  venue: 'Spark Arena',             showDate: '2027-02-19' }),
   ...showContent({ city: 'Brisbane',  venue: 'Riverstage',              showDate: '2027-02-21' }),
   ...showContent({ city: 'Sydney',    venue: 'Afterpay',                showDate: '2027-02-25' }),
-  ...showContent({ city: 'Melbourne', venue: 'Sidney Myer Music Bowl',  showDate: '2027-02-27' }),
+  ...showContent({ city: 'Melbourne', venue: 'Sidney Meyer Music Bowl', showDate: '2027-02-27' }),
   ...showContent({ city: 'Adelaide',  venue: 'AEC Arena',               showDate: '2027-03-02' }),
   ...showContent({ city: 'Perth',     venue: 'RAC Arena',               showDate: '2027-03-06' }),
 ]
+
+function showDay({ city, venue, date }: { city: string; venue: string; date: string }): Omit<Item, 'id'> {
+  return {
+    title: `🎤 SHOW · ${venue} — ${city}`,
+    status: 'brief',
+    date,
+    buildDeadline: null,
+    platform: [],
+    owner: 'Pete',
+    notes: 'Show date marker.',
+  }
+}
 
 function addDays(iso: string, n: number): string {
   const d = new Date(iso + 'T00:00:00')
