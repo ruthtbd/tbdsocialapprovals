@@ -286,6 +286,7 @@ export default function EmpirePipelinePage() {
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [filter, setFilter] = useState<Status | 'all'>('all')
   const [editing, setEditing] = useState<Item | null>(null)
+  const [dayDetail, setDayDetail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
 
   // Load from localStorage once on mount
@@ -472,35 +473,48 @@ export default function EmpirePipelinePage() {
                 const key = `${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
                 const dayItems = byDate.get(key) || []
                 const isToday = key === today
+                const dayCampaignPosts = campaignByDate.get(key) || []
+                const totalCount = dayItems.length + dayCampaignPosts.length
                 return (
-                  <button key={key} onClick={() => dayItems[0] ? setEditing(dayItems[0]) : newItem(key)}
-                    className="rounded-md p-1 relative overflow-hidden text-left transition-colors flex flex-col gap-0.5"
+                  <button key={key}
+                    onClick={() => totalCount > 0 ? setDayDetail(key) : newItem(key)}
+                    className="rounded-md p-1.5 relative overflow-hidden text-left transition-colors flex flex-col gap-1"
                     style={{
-                      minHeight: '72px',
+                      minHeight: '96px',
                       border: `1px solid ${isToday ? PINK : 'rgba(0,0,0,0.08)'}`,
                       backgroundColor: isToday ? `${PINK}08` : '#fff',
                     }}>
-                    <div className="text-[10px] font-semibold leading-none" style={{ color: isToday ? PINK : '#333' }}>{d}</div>
-                    <div className="flex flex-col gap-0.5 flex-1 overflow-hidden">
+                    <div className="text-[11px] font-semibold leading-none" style={{ color: isToday ? PINK : '#333' }}>{d}</div>
+                    <div className="flex flex-col gap-1 flex-1 overflow-hidden">
                       {dayItems.slice(0, 2).map(it => {
                         const cfg = STATUS[it.status]
                         return (
-                          <div key={it.id} className="rounded-sm px-1 py-0.5 text-[8px] leading-tight truncate"
-                            style={{ backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}` }}>
+                          <div key={it.id} className="rounded-sm px-1 py-0.5 text-[10px] leading-tight"
+                            style={{
+                              backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}`,
+                              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                            }}>
                             {it.title}
                           </div>
                         )
                       })}
-                      {(campaignByDate.get(key) || []).slice(0, 2 - Math.min(dayItems.length, 2)).map(p => (
-                        <div key={p.id} className="rounded-sm px-1 py-0.5 text-[8px] leading-tight truncate italic"
-                          style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666', border: '1px dashed rgba(0,0,0,0.15)' }}
+                      {dayCampaignPosts.slice(0, Math.max(0, 2 - dayItems.length)).map(p => (
+                        <div key={p.id} className="rounded-sm px-1 py-0.5 text-[10px] leading-tight italic"
+                          style={{
+                            backgroundColor: 'rgba(0,0,0,0.04)', color: '#666', border: '1px dashed rgba(0,0,0,0.15)',
+                            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                          }}
                           title={`From ${p.campaign_title}`}>
-                          📎 {(p.caption || 'Untitled').slice(0, 30)}
+                          📎 {p.caption || 'Untitled'}
                         </div>
                       ))}
-                      {(dayItems.length + (campaignByDate.get(key)?.length || 0)) > 2 && (
-                        <div className="text-[8px] px-0.5" style={{ color: '#888' }}>
-                          +{dayItems.length + (campaignByDate.get(key)?.length || 0) - 2} more
+                      {totalCount > 2 && (
+                        <div
+                          role="link"
+                          onClick={(e) => { e.stopPropagation(); setDayDetail(key) }}
+                          className="text-[9px] px-0.5 font-medium cursor-pointer"
+                          style={{ color: PINK }}>
+                          +{totalCount - 2} more
                         </div>
                       )}
                     </div>
@@ -546,6 +560,18 @@ export default function EmpirePipelinePage() {
         )}
       </div>
 
+      {/* Day-detail sheet — shows every item + campaign post on a date so you can pick one */}
+      {dayDetail && (
+        <DayDetailSheet
+          dateKey={dayDetail}
+          items={byDate.get(dayDetail) || []}
+          campaignPosts={campaignByDate.get(dayDetail) || []}
+          onPickItem={(it) => { setDayDetail(null); setEditing(it) }}
+          onAdd={() => { setDayDetail(null); newItem(dayDetail) }}
+          onClose={() => setDayDetail(null)}
+        />
+      )}
+
       {/* Edit modal — bottom sheet on mobile, centered on desktop */}
       {editing && (
         <EditModal item={editing} onSave={saveItem} onDelete={editing.id ? () => deleteItem(editing.id) : undefined} onClose={() => setEditing(null)} />
@@ -554,6 +580,83 @@ export default function EmpirePipelinePage() {
       <p className="fixed bottom-2 left-0 right-0 text-center text-[10px]" style={{ color: '#aaa' }}>
         Test mode — items saved only to this browser.
       </p>
+    </div>
+  )
+}
+
+function DayDetailSheet({ dateKey, items, campaignPosts, onPickItem, onAdd, onClose }: {
+  dateKey: string
+  items: Item[]
+  campaignPosts: { id: string; caption: string | null; scheduled_date: string | null; status: string | null; campaign_title: string }[]
+  onPickItem: (i: Item) => void
+  onAdd: () => void
+  onClose: () => void
+}) {
+  const label = new Date(dateKey + 'T00:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+  return (
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center" style={{ backgroundColor: 'rgba(0,0,0,0.3)' }}
+      onClick={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 md:p-6 space-y-3 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Day plan</p>
+            <h2 className="text-lg font-bold">{label}</h2>
+          </div>
+          <button onClick={onClose} className="w-8 h-8 rounded-full" style={{ color: '#888' }}>✕</button>
+        </div>
+
+        {items.length === 0 && campaignPosts.length === 0 && (
+          <p className="text-sm py-6 text-center" style={{ color: '#888' }}>Nothing on this day yet.</p>
+        )}
+
+        {items.length > 0 && (
+          <div className="space-y-2">
+            {items.map(it => {
+              const cfg = STATUS[it.status]
+              return (
+                <button key={it.id} onClick={() => onPickItem(it)}
+                  className="w-full rounded-xl p-3 flex items-start gap-3 text-left"
+                  style={{ backgroundColor: '#fff', border: `1px solid ${cfg.border}` }}>
+                  <span className="shrink-0 w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: cfg.dot }} />
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-medium" style={{ color: '#000' }}>{it.title}</p>
+                    <p className="text-xs mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5" style={{ color: '#666' }}>
+                      {it.owner && it.owner !== 'Unassigned' && <span>👤 {it.owner}</span>}
+                      {it.platform.length > 0 && <span>{it.platform.join(' · ')}</span>}
+                    </p>
+                  </div>
+                  <span className="shrink-0 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full"
+                    style={{ backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}` }}>
+                    {cfg.label}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {campaignPosts.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-[10px] uppercase tracking-widest pt-2" style={{ color: '#888' }}>From campaigns</p>
+            {campaignPosts.map(p => (
+              <div key={p.id} className="w-full rounded-xl p-3 flex items-start gap-3 text-left"
+                style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px dashed rgba(0,0,0,0.15)' }}>
+                <span className="shrink-0 text-base">📎</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm italic" style={{ color: '#333' }}>{p.caption || 'Untitled'}</p>
+                  <p className="text-xs mt-0.5" style={{ color: '#888' }}>{p.campaign_title}{p.status ? ` · ${p.status}` : ''}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button onClick={onAdd}
+          className="w-full rounded-xl py-3 text-sm font-semibold text-black mt-2"
+          style={{ backgroundColor: PINK }}>
+          + Add pipeline item on this day
+        </button>
+      </div>
     </div>
   )
 }
