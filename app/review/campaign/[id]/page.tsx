@@ -45,6 +45,9 @@ export default function ReviewerCampaignPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const [isAdmin, setIsAdmin] = useState(false)
+  const [isViewer, setIsViewer] = useState(false)
+
   useEffect(() => {
     if (!id) return
     (async () => {
@@ -52,18 +55,23 @@ export default function ReviewerCampaignPage() {
       if (!s.session?.user?.email) { router.replace('/review'); return }
       const myEmail = s.session.user.email.toLowerCase()
       setUserEmail(myEmail)
+      const admin = (s.session.user.app_metadata as { is_admin?: boolean } | undefined)?.is_admin === true
+      setIsAdmin(admin)
 
-      // Check this user is actually assigned to this campaign
-      const { data: revs } = await supabase.from('reviewers').select('id').eq('campaign_id', id).ilike('email', myEmail).maybeSingle()
-      if (!revs) { setError('You are not assigned to this campaign. Ask the admin to add you.'); setLoading(false); return }
-      setReviewerId(revs.id)
+      // Admins can view any campaign's reviewer page without being a listed reviewer.
+      // Everyone else must be either an approver or a viewer on this campaign.
+      const { data: revs } = await supabase.from('reviewers').select('id, role').eq('campaign_id', id).ilike('email', myEmail).maybeSingle()
+      if (!revs && !admin) { setError('You are not assigned to this campaign. Ask the admin to add you.'); setLoading(false); return }
+      setReviewerId(revs?.id ?? null)
+      setIsViewer(revs?.role === 'viewer')
 
       const { data: c } = await supabase.from('campaigns').select('*').eq('id', id).single()
       if (!c) { setError('Campaign not found.'); setLoading(false); return }
       setCampaign(c)
 
       const all = await fetchPostsWithAssets(id)
-      const { data: myReviews } = await supabase.from('post_reviews').select('post_id, status, feedback').eq('reviewer_id', revs.id)
+      // Admins have no reviewer row — they preview without a "myStatus" per post.
+      const myReviews = revs ? (await supabase.from('post_reviews').select('post_id, status, feedback').eq('reviewer_id', revs.id)).data : []
       const map = new Map((myReviews || []).map(r => [r.post_id as string, r]))
       setPosts(all.map(p => {
         const r = map.get(p.id) as { status: PostStatus | null; feedback: string | null } | undefined
@@ -74,26 +82,45 @@ export default function ReviewerCampaignPage() {
   }, [id, router])
 
   async function setMyStatus(postId: string, status: PostStatus | null, feedback: string) {
-    if (!reviewerId || !campaign) return
+    if (!campaign) return
     setPosts(p => p.map(x => x.id === postId ? { ...x, submitting: true } : x))
 
-    // Upsert this reviewer's row — the DB trigger recompute_post_status() aggregates
-    // across all reviewers and sets posts.status accordingly. Reviewers don't have
-    // UPDATE rights on posts, so this must happen server-side.
-    await supabase.from('post_reviews').upsert({
-      post_id: postId, reviewer_id: reviewerId, status, feedback: feedback || null, updated_at: new Date().toISOString(),
-    }, { onConflict: 'post_id,reviewer_id' })
+    if (isAdmin) {
+      // Admin override — writes directly to posts.status, bypassing the reviewer aggregate.
+      // Admins have full UPDATE rights via RLS; no post_reviews row is inserted, so their
+      // action doesn't change the "approved by all clients" math.
+      await supabase.from('posts').update({ status, feedback: feedback || null }).eq('id', postId)
+    } else if (reviewerId) {
+      // Regular reviewer — upsert their row; the DB trigger recomputes posts.status.
+      await supabase.from('post_reviews').upsert({
+        post_id: postId, reviewer_id: reviewerId, status, feedback: feedback || null, updated_at: new Date().toISOString(),
+      }, { onConflict: 'post_id,reviewer_id' })
+    } else {
+      setPosts(p => p.map(x => x.id === postId ? { ...x, submitting: false } : x))
+      return
+    }
 
-    // Fire email notification for admin
+    // Fire email notification (and log the response so we can debug delivery problems)
     if (status) {
       fetch('/api/notify-approval', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ postId, status, reviewerName: userEmail, feedback: feedback || null }),
-      }).catch(() => {})
+      }).then(async r => {
+        const body = await r.json().catch(() => ({}))
+        if (!r.ok || body.error) console.warn('notify-approval:', r.status, body)
+        else console.log('notify-approval:', body)
+      }).catch(e => console.warn('notify-approval fetch failed:', e))
     }
 
-    setPosts(p => p.map(x => x.id === postId ? { ...x, myStatus: status, myFeedback: feedback || null, submitting: false } : x))
+    setPosts(p => p.map(x => x.id === postId ? {
+      ...x,
+      myStatus: isAdmin ? null : status,
+      myFeedback: isAdmin ? null : (feedback || null),
+      status: isAdmin ? status : x.status,
+      feedback: isAdmin ? (feedback || null) : x.feedback,
+      submitting: false,
+    } : x))
   }
 
   if (loading) return <div className="min-h-screen p-10 text-sm" style={{ color: '#888' }}>Loading…</div>
@@ -115,9 +142,19 @@ export default function ReviewerCampaignPage() {
         <h1 className="text-2xl font-bold mb-1" style={{ color: PINK }}>{campaign.title}</h1>
         {campaign.client_name && <p className="text-sm mb-6" style={{ color: '#666' }}>{campaign.client_name}</p>}
 
-        <div className="mb-6 rounded-2xl p-4 text-sm" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40` }}>
-          <strong>{outstanding}</strong> of {posts.length} posts still need your review.
-        </div>
+        {isAdmin ? (
+          <div className="mb-6 rounded-2xl p-4 text-sm" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: PINK }}>
+            👁 Admin view — any action you take here directly overrides the post&apos;s status. The client approval math is left alone.
+          </div>
+        ) : isViewer ? (
+          <div className="mb-6 rounded-2xl p-4 text-sm" style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#666' }}>
+            👁 You&apos;re here as a viewer. You can see everything but can&apos;t vote — approvals are handled by the assigned approvers on this campaign.
+          </div>
+        ) : (
+          <div className="mb-6 rounded-2xl p-4 text-sm" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40` }}>
+            <strong>{outstanding}</strong> of {posts.length} posts still need your review.
+          </div>
+        )}
 
         <div className="space-y-6">
           {posts.map((post, i) => {
@@ -142,7 +179,47 @@ export default function ReviewerCampaignPage() {
                     <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>
                   )}
 
-                  {isApproved ? (
+                  {isViewer ? (
+                    <div className="text-xs rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666' }}>
+                      Post status: <strong style={{ color: '#000' }}>{post.status || 'pending'}</strong>
+                    </div>
+                  ) : isAdmin ? (
+                    <>
+                      <div className="text-xs rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666' }}>
+                        Post status: <strong style={{ color: '#000' }}>{post.status || 'pending'}</strong>
+                      </div>
+                      <textarea value={post.feedbackDraft}
+                        onChange={e => setPosts(p => p.map(x => x.id === post.id ? { ...x, feedbackDraft: e.target.value } : x))}
+                        placeholder="Note for the designer (required for changes or rejection)"
+                        rows={2}
+                        className="w-full rounded-xl px-4 py-2.5 text-sm focus:outline-none"
+                        style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
+                      <div className="flex gap-2 flex-wrap">
+                        <button onClick={() => setMyStatus(post.id, 'approved', '')} disabled={post.submitting}
+                          className="px-4 py-2 rounded-full text-sm font-semibold text-black transition-opacity"
+                          style={{ backgroundColor: PINK }}>Approve (override)</button>
+                        <button onClick={() => {
+                          if (!post.feedbackDraft.trim()) { alert('Please write a note explaining the change.'); return }
+                          setMyStatus(post.id, 'changes_requested', post.feedbackDraft)
+                        }} disabled={post.submitting}
+                          className="px-4 py-2 rounded-full text-sm font-medium"
+                          style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Request changes</button>
+                        <button onClick={() => {
+                          if (!post.feedbackDraft.trim()) { alert('Please write a note explaining the rejection.'); return }
+                          setMyStatus(post.id, 'rejected', post.feedbackDraft)
+                        }} disabled={post.submitting}
+                          className="px-4 py-2 rounded-full text-sm font-medium"
+                          style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
+                        {post.status && (
+                          <button onClick={() => setMyStatus(post.id, null, '')} disabled={post.submitting}
+                            className="text-xs px-3 py-2 rounded-full" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>Reset to pending</button>
+                        )}
+                      </div>
+                      <p className="text-[11px]" style={{ color: '#888' }}>
+                        Your action writes straight to the post&apos;s status, independent of the client approval math.
+                      </p>
+                    </>
+                  ) : isApproved ? (
                     <div className="flex items-center justify-between gap-3">
                       <div className="text-sm font-medium py-2 px-4 rounded-full" style={{ backgroundColor: `${PINK}20`, color: PINK }}>✓ You approved</div>
                       <button onClick={() => setMyStatus(post.id, null, '')} disabled={post.submitting}

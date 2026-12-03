@@ -59,6 +59,9 @@ export type Reviewer = {
   campaign_id: string
   name: string
   email: string | null
+  // 'approver' can vote (contributes to the aggregate approval math).
+  // 'viewer' sees the campaign but has no vote — for management / stakeholders.
+  role: 'approver' | 'viewer'
   token: string
   created_at: string
 }

@@ -6,7 +6,7 @@ import Link from 'next/link'
 import { parsePlatforms, fetchPostsWithAssets, generateToken, computeAggregateStatus, type Campaign, type PostWithAssets, type PostAsset, type Reviewer, type PostReview, type PostStatus } from '@/lib/supabase'
 import { supabase } from '@/lib/supabase'
 
-const PLATFORMS = ['Instagram', 'TikTok', 'Facebook', 'LinkedIn', 'Twitter/X', 'YouTube', 'Other']
+const PLATFORMS = ['Instagram', 'Instagram Stories', 'TikTok', 'YouTube', 'YouTube Shorts', 'Facebook', 'LinkedIn', 'Twitter/X', 'Other']
 const PINK = '#f6a7d7'
 
 type Theme = { bg: string; card: string; border: string; text: string; subtext: string; faint: string; inputBg: string; mediaBg: string }
@@ -864,6 +864,7 @@ export default function CampaignDetailPage() {
   const [reviewers, setReviewers] = useState<Reviewer[]>([])
   const [postReviews, setPostReviews] = useState<PostReview[]>([])
   const [newReviewerName, setNewReviewerName] = useState('')
+  const [newReviewerRole, setNewReviewerRole] = useState<'approver' | 'viewer'>('approver')
   const [addingReviewer, setAddingReviewer] = useState(false)
   const [copiedReviewer, setCopiedReviewer] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -940,15 +941,17 @@ export default function CampaignDetailPage() {
       campaign_id: campaign.id,
       name: email.split('@')[0],
       email,
+      role: newReviewerRole,
       token,
     }).select().single()
     setAddingReviewer(false)
     if (error) {
-      alert(`Could not add approver — ${error.message}.\n\nIf this says "email column not found", run the latest migration in supabase-schema.sql.`)
+      alert(`Could not add reviewer — ${error.message}.\n\nIf this mentions a missing column, run the latest migration (role column on reviewers).`)
       return
     }
     if (data) setReviewers(r => [...r, data])
     setNewReviewerName('')
+    setNewReviewerRole('approver')
   }
 
   async function removeReviewer(reviewerId: string) {
@@ -1218,23 +1221,32 @@ export default function CampaignDetailPage() {
           </div>
         )}
 
-        {/* Approvers panel — each row is a client who signs in with their email at /review */}
+        {/* Approvers + Viewers panel — each row is a client who signs in with their email at /review */}
         <div className="rounded-2xl p-5 mb-6" style={{ border: `1px solid ${t.border}` }}>
-          <p className="text-xs uppercase tracking-widest mb-1" style={{ color: t.faint }}>Approvers</p>
+          <p className="text-xs uppercase tracking-widest mb-1" style={{ color: t.faint }}>Reviewers</p>
           <p className="text-xs mb-4" style={{ color: t.faint }}>
-            Each person signs in at <code>/review</code> with their email. A post is only fully approved once <strong>every</strong> approver below approves it.
+            Each person signs in at <code>/review</code> with their email. <strong>Approvers</strong> count toward the approval math; <strong>viewers</strong> can only see the campaign (e.g. management).
           </p>
           {reviewers.length > 0 && (
             <div className="space-y-2 mb-4">
               {reviewers.map(rev => {
                 const done = postReviews.filter(r => r.reviewer_id === rev.id && r.status === 'approved').length
+                const isViewer = rev.role === 'viewer'
                 return (
                   <div key={rev.id} className="flex items-center gap-3 rounded-xl px-4 py-3"
                     style={{ backgroundColor: t.inputBg, border: `1px solid ${t.border}` }}>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium truncate" style={{ color: t.text }}>{rev.name || rev.email}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="text-sm font-medium truncate" style={{ color: t.text }}>{rev.name || rev.email}</p>
+                        <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded-full shrink-0"
+                          style={isViewer
+                            ? { backgroundColor: 'rgba(0,0,0,0.05)', color: '#666', border: '1px solid rgba(0,0,0,0.1)' }
+                            : { backgroundColor: `${PINK}18`, color: PINK, border: `1px solid ${PINK}40` }}>
+                          {isViewer ? '👁 Viewer' : '✓ Approver'}
+                        </span>
+                      </div>
                       <p className="text-xs mt-0.5 truncate" style={{ color: t.faint }}>
-                        {rev.email ? `${rev.email} · ` : ''}{done}/{posts.length} approved
+                        {rev.email ? `${rev.email}` : ''}{!isViewer && ` · ${done}/${posts.length} approved`}
                       </p>
                     </div>
                     <button onClick={() => removeReviewer(rev.id)}
@@ -1247,13 +1259,19 @@ export default function CampaignDetailPage() {
               })}
             </div>
           )}
-          <div className="flex gap-2">
+          <div className="flex gap-2 flex-wrap">
             <input type="email" value={newReviewerName}
               onChange={e => setNewReviewerName(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter') addReviewer() }}
               placeholder="client@email.com"
-              className="flex-1 rounded-xl px-4 py-2.5 text-sm focus:outline-none transition-colors"
+              className="flex-1 min-w-[180px] rounded-xl px-4 py-2.5 text-sm focus:outline-none transition-colors"
               style={{ backgroundColor: t.inputBg, border: `1px solid ${t.border}`, color: t.text }} />
+            <select value={newReviewerRole} onChange={e => setNewReviewerRole(e.target.value as 'approver' | 'viewer')}
+              className="rounded-xl px-3 py-2.5 text-sm"
+              style={{ backgroundColor: t.inputBg, border: `1px solid ${t.border}`, color: t.text }}>
+              <option value="approver">Approver</option>
+              <option value="viewer">Viewer only</option>
+            </select>
             <button onClick={addReviewer} disabled={!newReviewerName.trim() || addingReviewer}
               className="shrink-0 px-5 py-2.5 rounded-xl text-sm font-semibold text-black transition-all disabled:opacity-40"
               style={{ backgroundColor: PINK }}>
@@ -1391,12 +1409,24 @@ export default function CampaignDetailPage() {
                         ))}
                       </div>
                     )}
-                    {reviewers.length === 0 && (post.status === 'changes_requested' || post.status === 'rejected') && (
+                    {(post.status === 'changes_requested' || post.status === 'rejected') && (
                       <div className="mt-2 rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: '#ff6b6b12', border: '1px solid #ff6b6b25' }}>
                         <span style={{ color: '#ff6b6b80' }}>Client note: </span>
-                        <span style={{ color: '#ff9999' }}>{post.feedback || <em style={{ opacity: 0.5 }}>No note left</em>}</span>
+                        <span style={{ color: '#ff9999', whiteSpace: 'pre-wrap' }}>{post.feedback || <em style={{ opacity: 0.5 }}>No note left</em>}</span>
                       </div>
                     )}
+                    {/* Per-reviewer notes so you can see which approver said what */}
+                    {(post.status === 'changes_requested' || post.status === 'rejected') && postReviews
+                      .filter(r => r.post_id === post.id && (r.status === 'changes_requested' || r.status === 'rejected') && r.feedback)
+                      .map(r => {
+                        const rev = reviewers.find(x => x.id === r.reviewer_id)
+                        return (
+                          <div key={r.id} className="mt-1.5 rounded-lg px-3 py-2 text-xs" style={{ backgroundColor: '#ff6b6b08', border: '1px solid #ff6b6b20' }}>
+                            <span style={{ color: '#ff6b6b80' }}>{rev?.name || rev?.email || 'Someone'}: </span>
+                            <span style={{ color: '#ff9999', whiteSpace: 'pre-wrap' }}>{r.feedback}</span>
+                          </div>
+                        )
+                      })}
                     <div className="flex gap-2 mt-2 flex-wrap items-center">
                       <button onClick={() => openEdit(post)}
                         className="text-xs px-3 py-1 rounded-full border transition-colors"

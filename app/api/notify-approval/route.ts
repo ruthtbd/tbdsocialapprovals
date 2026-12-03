@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { createServerClient } from '@supabase/ssr'
+import { cookies } from 'next/headers'
 import { Resend } from 'resend'
 
 type NotifyStatus = 'approved' | 'changes_requested' | 'rejected'
@@ -34,18 +36,37 @@ export async function POST(req: Request) {
       return NextResponse.json({ skipped: true, reason: 'env not configured' })
     }
 
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-    )
+    // Prefer the service-role client so this route works even if the caller's session
+    // cookie is missing (e.g. background triggers later). Falls back to the caller's
+    // cookie-authenticated session when no service key is available.
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    let supabase
+    if (serviceKey) {
+      supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, serviceKey)
+    } else {
+      const cookieStore = await cookies()
+      supabase = createServerClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+        {
+          cookies: {
+            getAll() { return cookieStore.getAll() },
+            setAll() { /* no-op in API route */ },
+          },
+        }
+      )
+    }
 
-    const { data: post } = await supabase
+    const { data: post, error: postErr } = await supabase
       .from('posts')
       .select('*, post_assets(*), campaigns(title, client_name)')
       .eq('id', postId)
       .single()
 
-    if (!post) return NextResponse.json({ error: 'post not found' }, { status: 404 })
+    if (postErr || !post) {
+      console.error('notify-approval: could not fetch post', postErr)
+      return NextResponse.json({ error: postErr?.message || 'post not found', hint: 'Likely RLS — set SUPABASE_SERVICE_ROLE_KEY env var' }, { status: 404 })
+    }
 
     const campaign = post.campaigns as { title: string; client_name: string | null } | null
     const assets = (post.post_assets || []) as { id: string; file_url: string; file_type: string; position: number }[]
@@ -99,9 +120,18 @@ export async function POST(req: Request) {
       return `${a.file_url}${sep}download=${encodeURIComponent(filename)}`
     }
 
-    // No file links in emails — direct downloads pull the full asset out of Supabase storage
-    // and drive egress. The "Open in admin" link covers the case where files are actually needed.
-    const filesBlock = ''
+    // Download links for approved posts so Ruth can grab the assets from the email directly.
+    // Each clicked link uses Supabase's ?download= flag to force a save rather than inline playback.
+    const filesBlock = effectiveStatus === 'approved' && assets.length
+      ? `
+        <h3 style="margin: 24px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: 0.05em; color: #999;">Download assets (${assets.length})</h3>
+        <ul style="list-style: none; padding: 0; margin: 0;">${
+          assets.map((a, i) =>
+            `<li style="margin: 6px 0;"><a href="${downloadUrl(a, i)}" style="color: ${cfg.color}; text-decoration: none;">${i + 1}. ${a.file_type === 'video' ? '🎥 Download video' : '🖼️ Download image'}</a></li>`
+          ).join('')
+        }</ul>
+      `
+      : ''
     // Add an "Open in admin" CTA for approved posts so the user can grab files when ready.
     const openInAdminBlock = effectiveStatus === 'approved' && post.campaign_id
       ? `

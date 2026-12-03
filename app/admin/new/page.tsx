@@ -178,7 +178,7 @@ type PostDraft = {
   scheduledDate: string
 }
 
-const PLATFORMS = ['Instagram', 'TikTok', 'Facebook', 'LinkedIn', 'Twitter/X', 'YouTube', 'Other']
+const PLATFORMS = ['Instagram', 'Instagram Stories', 'TikTok', 'YouTube', 'YouTube Shorts', 'Facebook', 'LinkedIn', 'Twitter/X', 'Other']
 
 function generateToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)))

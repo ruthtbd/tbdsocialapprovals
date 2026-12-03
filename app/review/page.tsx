@@ -17,6 +17,7 @@ export default function ReviewerHome() {
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [user, setUser] = useState<{ email: string } | null>(null)
+  const [isAdmin, setIsAdmin] = useState(false)
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [loading, setLoading] = useState(true)
 
@@ -28,12 +29,20 @@ export default function ReviewerHome() {
       if (!s.session?.user?.email) { setLoading(false); return }
       const myEmail = s.session.user.email.toLowerCase()
       setUser({ email: myEmail })
-      // Find reviewer rows for this email, then the campaigns they belong to
-      const { data: revs } = await supabase.from('reviewers').select('campaign_id').ilike('email', myEmail)
-      const ids = Array.from(new Set((revs || []).map(r => r.campaign_id)))
-      if (ids.length) {
-        const { data: camps } = await supabase.from('campaigns').select('*').in('id', ids).is('deleted_at', null).order('created_at', { ascending: false })
+      // Admins see every campaign — so Ruth can preview the client view on any one.
+      // Reviewers only see campaigns they've been explicitly added to.
+      const admin = (s.session.user.app_metadata as { is_admin?: boolean } | undefined)?.is_admin === true
+      setIsAdmin(admin)
+      if (admin) {
+        const { data: camps } = await supabase.from('campaigns').select('*').is('deleted_at', null).order('created_at', { ascending: false })
         setCampaigns(camps || [])
+      } else {
+        const { data: revs } = await supabase.from('reviewers').select('campaign_id').ilike('email', myEmail)
+        const ids = Array.from(new Set((revs || []).map(r => r.campaign_id)))
+        if (ids.length) {
+          const { data: camps } = await supabase.from('campaigns').select('*').in('id', ids).is('deleted_at', null).order('created_at', { ascending: false })
+          setCampaigns(camps || [])
+        }
       }
       setLoading(false)
     }
@@ -105,11 +114,18 @@ export default function ReviewerHome() {
       <div className="max-w-2xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <div>
-            <h1 className="text-2xl font-bold" style={{ color: PINK }}>Your campaigns</h1>
-            <p className="text-xs mt-1" style={{ color: '#666' }}>Signed in as {user.email}</p>
+            <h1 className="text-2xl font-bold" style={{ color: PINK }}>{isAdmin ? 'All campaigns' : 'Your campaigns'}</h1>
+            <p className="text-xs mt-1" style={{ color: '#666' }}>
+              Signed in as {user.email}{isAdmin && ' · admin preview'}
+            </p>
           </div>
           <button onClick={signOut} className="text-xs px-3 py-1.5 rounded-full" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#666' }}>Sign out</button>
         </div>
+        {isAdmin && (
+          <div className="mb-6 rounded-xl p-3 text-xs" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: PINK }}>
+            👁 You&apos;re viewing this as an admin — you can preview any campaign&apos;s approver view, but your vote doesn&apos;t count toward the approval math.
+          </div>
+        )}
 
         {campaigns.length === 0 ? (
           <div className="rounded-2xl p-10 text-center text-sm" style={{ border: '1px dashed rgba(0,0,0,0.15)', color: '#888' }}>
