@@ -390,7 +390,7 @@ export default function EmpirePipelinePage() {
 
   return (
     <div className="min-h-screen pb-20" style={{ backgroundColor: '#fff', color: '#000' }}>
-      <div className="max-w-3xl mx-auto px-4 pt-6 md:px-8 md:pt-10">
+      <div className="max-w-6xl mx-auto px-4 pt-6 md:px-8 md:pt-10">
         <div className="flex items-start justify-between gap-3 mb-6">
           <div>
             <p className="text-xs uppercase tracking-widest" style={{ color: '#888' }}>Pipeline · test</p>
@@ -478,43 +478,43 @@ export default function EmpirePipelinePage() {
                 return (
                   <button key={key}
                     onClick={() => totalCount > 0 ? setDayDetail(key) : newItem(key)}
-                    className="rounded-md p-1.5 relative overflow-hidden text-left transition-colors flex flex-col gap-1"
+                    className="rounded-lg p-2 relative overflow-hidden text-left transition-colors flex flex-col gap-1.5"
                     style={{
-                      minHeight: '96px',
+                      minHeight: '150px',
                       border: `1px solid ${isToday ? PINK : 'rgba(0,0,0,0.08)'}`,
                       backgroundColor: isToday ? `${PINK}08` : '#fff',
                     }}>
-                    <div className="text-[11px] font-semibold leading-none" style={{ color: isToday ? PINK : '#333' }}>{d}</div>
+                    <div className="text-sm font-semibold leading-none" style={{ color: isToday ? PINK : '#333' }}>{d}</div>
                     <div className="flex flex-col gap-1 flex-1 overflow-hidden">
-                      {dayItems.slice(0, 2).map(it => {
+                      {dayItems.slice(0, 3).map(it => {
                         const cfg = STATUS[it.status]
                         return (
-                          <div key={it.id} className="rounded-sm px-1 py-0.5 text-[10px] leading-tight"
+                          <div key={it.id} className="rounded px-1.5 py-1 text-[11px] leading-snug"
                             style={{
                               backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}`,
-                              display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                              display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
                             }}>
                             {it.title}
                           </div>
                         )
                       })}
-                      {dayCampaignPosts.slice(0, Math.max(0, 2 - dayItems.length)).map(p => (
-                        <div key={p.id} className="rounded-sm px-1 py-0.5 text-[10px] leading-tight italic"
+                      {dayCampaignPosts.slice(0, Math.max(0, 3 - dayItems.length)).map(p => (
+                        <div key={p.id} className="rounded px-1.5 py-1 text-[11px] leading-snug italic"
                           style={{
                             backgroundColor: 'rgba(0,0,0,0.04)', color: '#666', border: '1px dashed rgba(0,0,0,0.15)',
-                            display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                            display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
                           }}
                           title={`From ${p.campaign_title}`}>
                           📎 {p.caption || 'Untitled'}
                         </div>
                       ))}
-                      {totalCount > 2 && (
+                      {totalCount > 3 && (
                         <div
                           role="link"
                           onClick={(e) => { e.stopPropagation(); setDayDetail(key) }}
-                          className="text-[9px] px-0.5 font-medium cursor-pointer"
+                          className="text-[10px] px-0.5 font-medium cursor-pointer"
                           style={{ color: PINK }}>
-                          +{totalCount - 2} more
+                          +{totalCount - 3} more
                         </div>
                       )}
                     </div>
