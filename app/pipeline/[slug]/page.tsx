@@ -46,7 +46,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
   const [items, setItems] = useState<Item[]>([])
   const [references, setReferences] = useState<Reference[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'plan' | 'vibes'>('plan')
+  const [tab, setTab] = useState<'plan' | 'grid' | 'vibes'>('plan')
   const [view, setView] = useState<'cal' | 'list'>('cal')
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [dayDetail, setDayDetail] = useState<string | null>(null)
@@ -215,6 +215,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
         <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
+            { id: 'grid' as const, label: '▦ Feed grid' },
             { id: 'vibes' as const, label: '🎨 References', count: references.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
@@ -229,6 +230,8 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
 
         {tab === 'vibes' ? (
           <VibesPanel references={references} accent={accent} />
+        ) : tab === 'grid' ? (
+          <FeedGrid items={items} accent={accent} />
         ) : (
           <>
             <div className="grid grid-cols-4 gap-2 mb-5">
@@ -381,6 +384,63 @@ function ItemList({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void 
           </button>
         )
       })}
+    </div>
+  )
+}
+
+function FeedGrid({ items, accent }: { items: Item[]; accent: string }) {
+  // Only dated items get a tile — grid mimics how the feed will actually be seen.
+  // Sorted newest-first like IG. Items with the same date stack in given order.
+  const dated = items.filter(i => i.post_date).sort((a, b) =>
+    (b.post_date || '').localeCompare(a.post_date || '')
+  )
+  if (dated.length === 0) {
+    return (
+      <p className="text-sm py-10 text-center" style={{ color: '#888' }}>
+        No scheduled posts yet.
+      </p>
+    )
+  }
+  return (
+    <div>
+      <p className="text-xs mb-3" style={{ color: '#888' }}>
+        How the feed will read, newest first. Colors mirror the Plan status.
+      </p>
+      <div className="grid grid-cols-3 gap-0.5" style={{ maxWidth: 560 }}>
+        {dated.map(it => {
+          const cfg = STATUS[it.status]
+          const platforms = (it.platform || []).filter(p => p !== 'Other')
+          return (
+            <div key={it.id} className="aspect-square relative overflow-hidden flex flex-col p-2.5"
+              style={{
+                backgroundColor: cfg.bg,
+                border: `1px solid ${cfg.border}`,
+              }}>
+              <div className="flex items-center gap-1 mb-1">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: cfg.dot }} />
+                <span className="text-[9px] font-semibold uppercase tracking-wide" style={{ color: cfg.text }}>
+                  {new Date(it.post_date! + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug font-medium flex-1 overflow-hidden"
+                style={{
+                  color: cfg.text,
+                  display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical',
+                }}>
+                {it.title}
+              </p>
+              {platforms.length > 0 && (
+                <p className="text-[8px] mt-1 uppercase tracking-wide opacity-70" style={{ color: cfg.text }}>
+                  {platforms.join(' · ')}
+                </p>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      <p className="text-[11px] mt-3" style={{ color: '#aaa' }}>
+        {dated.length} scheduled{items.filter(i => !i.post_date).length > 0 ? ` · ${items.filter(i => !i.post_date).length} undated not shown` : ''}
+      </p>
     </div>
   )
 }

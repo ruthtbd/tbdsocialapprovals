@@ -47,6 +47,7 @@ export default function ReviewerCampaignPage() {
 
   const [isAdmin, setIsAdmin] = useState(false)
   const [isViewer, setIsViewer] = useState(false)
+  const [tab, setTab] = useState<'review' | 'grid'>('review')
 
   useEffect(() => {
     if (!id) return
@@ -148,8 +149,28 @@ export default function ReviewerCampaignPage() {
           <span className="text-xs" style={{ color: '#888' }}>Signed in as {userEmail}</span>
         </div>
         <h1 className="text-2xl font-bold mb-1" style={{ color: PINK }}>{campaign.title}</h1>
-        {campaign.client_name && <p className="text-sm mb-6" style={{ color: '#666' }}>{campaign.client_name}</p>}
+        {campaign.client_name && <p className="text-sm mb-4" style={{ color: '#666' }}>{campaign.client_name}</p>}
 
+        {/* Tab switcher: Review | Feed grid */}
+        <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
+          {([
+            { id: 'review' as const, label: '📝 Review' },
+            { id: 'grid' as const, label: '▦ Feed grid' },
+          ]).map(t => (
+            <button key={t.id} onClick={() => setTab(t.id)}
+              className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
+              style={tab === t.id
+                ? { borderColor: PINK, color: '#000' }
+                : { borderColor: 'transparent', color: '#888' }}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'grid' ? (
+          <FeedGridView posts={posts} />
+        ) : (
+          <>
         {isAdmin ? (
           <div className="mb-6 rounded-2xl p-4 text-sm" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: PINK }}>
             👁 Admin view — any action you take here directly overrides the post&apos;s status. The client approval math is left alone.
@@ -268,6 +289,66 @@ export default function ReviewerCampaignPage() {
             )
           })}
         </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// IG-style 3-wide grid preview using the first asset of each post as the tile.
+// Sorted by scheduled_date descending (newest first) with undated at the end,
+// mirroring how the client's IG feed will actually read.
+function FeedGridView({ posts }: { posts: PostUI[] }) {
+  const sorted = [...posts].sort((a, b) => {
+    if (a.scheduled_date && b.scheduled_date) return b.scheduled_date.localeCompare(a.scheduled_date)
+    if (a.scheduled_date) return -1
+    if (b.scheduled_date) return 1
+    return 0
+  })
+  if (sorted.length === 0) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No posts yet.</p>
+  return (
+    <div>
+      <p className="text-xs mb-3" style={{ color: '#888' }}>
+        How the feed will look, newest first.
+      </p>
+      <div className="grid grid-cols-3 gap-0.5">
+        {sorted.map(post => {
+          const cover = post.assets[0]
+          const isVideo = cover?.file_type === 'video'
+          const thumb = isVideo ? (cover as PostUI['assets'][number]).thumbnail_url : cover?.file_url
+          const statusColor =
+            post.status === 'approved'          ? '#10b981' :
+            post.status === 'changes_requested' ? '#ff6b6b' :
+            post.status === 'rejected'          ? '#ff6b6b' :
+                                                   'rgba(255,255,255,0.75)'
+          return (
+            <div key={post.id} className="aspect-square relative overflow-hidden"
+              style={{ backgroundColor: '#f2f2f2' }}>
+              {thumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center text-[10px]" style={{ color: '#aaa' }}>No image</div>
+              )}
+              {post.assets.length > 1 && (
+                <div className="absolute top-1.5 right-1.5 text-white text-[10px] font-semibold">⧉</div>
+              )}
+              {isVideo && (
+                <div className="absolute top-1.5 right-1.5 text-white text-[12px]">▶</div>
+              )}
+              <div className="absolute bottom-1 left-1 right-1 flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: statusColor }} />
+                {post.scheduled_date && (
+                  <span className="text-[9px] font-semibold px-1 py-0.5 rounded"
+                    style={{ color: '#000', backgroundColor: 'rgba(255,255,255,0.9)' }}>
+                    {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+                  </span>
+                )}
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
