@@ -55,7 +55,7 @@ export async function GET(req: Request) {
 
   const { data: posts } = await sb
     .from('posts')
-    .select('id, caption, scheduled_date, status, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position)')
+    .select('id, caption, scheduled_date, status, platform, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position)')
     .in('campaign_id', camps.map(c => c.id))
     .is('deleted_at', null)
     .eq('status', 'approved')
@@ -68,6 +68,7 @@ export async function GET(req: Request) {
       caption: p.caption,
       scheduled_date: p.scheduled_date,
       status: p.status,
+      platform: p.platform,
       campaign_id: p.campaign_id,
       campaign_title: titleMap.get(p.campaign_id)?.title || 'Campaign',
       assets: assets.map((a: { id: string; file_url: string; thumbnail_url: string | null; file_type: string }) => ({

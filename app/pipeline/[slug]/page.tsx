@@ -25,6 +25,7 @@ type CampaignPost = {
   caption: string | null
   scheduled_date: string | null
   status: string | null
+  platform: string | null
   campaign_title: string
   assets: { id: string; file_url: string; thumbnail_url: string | null; file_type: string }[]
 }
@@ -439,81 +440,50 @@ function ItemList({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void 
   )
 }
 
-type GridTile =
-  | { kind: 'post'; id: string; date: string | null; post: CampaignPost }
-  | { kind: 'plan'; id: string; date: string | null; item: Item }
-
-function FeedGrid({ items, campaignPosts, accent }: { items: Item[]; campaignPosts: CampaignPost[]; accent: string }) {
-  // Combined grid: approved campaign posts (with real thumbnails) + pipeline items on their own dates.
-  // Newest-first, mirroring how the feed will read.
-  const tiles: GridTile[] = [
-    ...campaignPosts.filter(p => p.scheduled_date).map(p => ({ kind: 'post' as const, id: p.id, date: p.scheduled_date, post: p })),
-    ...items.filter(i => i.post_date).map(i => ({ kind: 'plan' as const, id: i.id, date: i.post_date, item: i })),
-  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+function FeedGrid({ items: _items, campaignPosts, accent: _accent }: { items: Item[]; campaignPosts: CampaignPost[]; accent: string }) {
+  // Instagram feed preview — approved IG posts only, newest first.
+  const tiles = campaignPosts
+    .filter(p => p.scheduled_date && p.status === 'approved' && (p.platform || '').toLowerCase().includes('instagram'))
+    .sort((a, b) => (b.scheduled_date || '').localeCompare(a.scheduled_date || ''))
 
   if (tiles.length === 0) {
-    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No scheduled posts yet.</p>
+    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No approved Instagram posts yet.</p>
   }
   return (
     <div>
       <p className="text-xs mb-3" style={{ color: '#888' }}>
-        How the feed will read, newest first. Approved assets have thumbnails; planned posts without assets show as colored tiles.
+        Instagram feed preview — approved posts only, newest first.
       </p>
       <div className="grid grid-cols-3 gap-0.5" style={{ maxWidth: 560 }}>
-        {tiles.map(t => {
-          if (t.kind === 'post') {
-            const asset = t.post.assets[0]
-            const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
-            return (
-              <div key={t.id} className="aspect-square relative overflow-hidden" style={{ backgroundColor: '#f2f2f2' }}>
-                {thumb ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
-                ) : (
-                  <div className="absolute inset-0 flex items-center justify-center text-[10px]" style={{ color: '#aaa' }}>No image</div>
-                )}
-                {t.post.assets.length > 1 && (
-                  <div className="absolute top-1.5 right-1.5 text-white text-[10px] font-semibold drop-shadow">⧉</div>
-                )}
-                {asset?.file_type === 'video' && (
-                  <div className="absolute top-1.5 right-1.5 text-white text-[12px] drop-shadow">▶</div>
-                )}
-                {t.date && (
-                  <div className="absolute bottom-1 left-1 text-[9px] font-semibold px-1 py-0.5 rounded"
-                    style={{ color: '#000', backgroundColor: 'rgba(255,255,255,0.9)' }}>
-                    {new Date(t.date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
-                  </div>
-                )}
-              </div>
-            )
-          }
-          const it = t.item
-          const cfg = STATUS[it.status]
-          const platforms = (it.platform || []).filter(p => p !== 'Other')
+        {tiles.map(post => {
+          const asset = post.assets[0]
+          const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
           return (
-            <div key={t.id} className="aspect-square relative overflow-hidden flex flex-col p-2.5"
-              style={{ backgroundColor: cfg.bg, border: `1px solid ${cfg.border}` }}>
-              <div className="flex items-center gap-1 mb-1">
-                <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: cfg.dot }} />
-                <span className="text-[9px] font-semibold uppercase tracking-wide" style={{ color: cfg.text }}>
-                  {new Date(it.post_date! + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
-                </span>
-              </div>
-              <p className="text-[11px] leading-snug font-medium flex-1 overflow-hidden"
-                style={{ color: cfg.text, display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical' }}>
-                {it.title}
-              </p>
-              {platforms.length > 0 && (
-                <p className="text-[8px] mt-1 uppercase tracking-wide opacity-70" style={{ color: cfg.text }}>
-                  {platforms.join(' · ')}
-                </p>
+            <div key={post.id} className="aspect-square relative overflow-hidden" style={{ backgroundColor: '#f2f2f2' }}>
+              {thumb ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+              ) : (
+                <div className="absolute inset-0 flex items-center justify-center text-[10px]" style={{ color: '#aaa' }}>No image</div>
+              )}
+              {post.assets.length > 1 && (
+                <div className="absolute top-1.5 right-1.5 text-white text-[10px] font-semibold drop-shadow">⧉</div>
+              )}
+              {asset?.file_type === 'video' && (
+                <div className="absolute top-1.5 right-1.5 text-white text-[12px] drop-shadow">▶</div>
+              )}
+              {post.scheduled_date && (
+                <div className="absolute bottom-1 left-1 text-[9px] font-semibold px-1 py-0.5 rounded"
+                  style={{ color: '#000', backgroundColor: 'rgba(255,255,255,0.9)' }}>
+                  {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+                </div>
               )}
             </div>
           )
         })}
       </div>
       <p className="text-[11px] mt-3" style={{ color: '#aaa' }}>
-        {tiles.filter(t => t.kind === 'post').length} approved · {tiles.filter(t => t.kind === 'plan').length} planned
+        {tiles.length} approved Instagram post{tiles.length === 1 ? '' : 's'}
       </p>
     </div>
   )
