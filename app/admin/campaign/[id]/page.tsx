@@ -876,6 +876,30 @@ export default function CampaignDetailPage() {
   const [pageTab, setPageTab] = useState<PageTab>('posts')
   const [selectMode, setSelectMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [movePickerOpen, setMovePickerOpen] = useState(false)
+  const [otherCampaigns, setOtherCampaigns] = useState<{ id: string; title: string; client_name: string | null }[]>([])
+  const [moving, setMoving] = useState(false)
+
+  async function openMovePicker() {
+    if (!selectedIds.size || !id) return
+    const { data } = await supabase.from('campaigns')
+      .select('id, title, client_name').is('deleted_at', null).neq('id', id)
+      .order('created_at', { ascending: false })
+    setOtherCampaigns(data || [])
+    setMovePickerOpen(true)
+  }
+  async function moveSelectedTo(targetCampaignId: string) {
+    if (!selectedIds.size) return
+    const ids = [...selectedIds]
+    setMoving(true)
+    const { error } = await supabase.from('posts').update({ campaign_id: targetCampaignId }).in('id', ids)
+    setMoving(false)
+    if (error) { alert('Move failed: ' + error.message); return }
+    setPosts(p => p.filter(x => !selectedIds.has(x.id)))
+    setSelectedIds(new Set())
+    setSelectMode(false)
+    setMovePickerOpen(false)
+  }
 
   function toggleSelect(id: string) {
     setSelectedIds(s => {
@@ -1124,6 +1148,38 @@ export default function CampaignDetailPage() {
 
   return (
     <div className="min-h-screen transition-colors duration-200 p-6 md:p-10" style={{ backgroundColor: t.bg, color: t.text }}>
+      {movePickerOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ backgroundColor: 'rgba(0,0,0,0.6)' }}
+          onClick={() => !moving && setMovePickerOpen(false)}>
+          <div onClick={e => e.stopPropagation()}
+            className="rounded-2xl p-6 w-full max-w-md max-h-[80vh] overflow-y-auto"
+            style={{ backgroundColor: t.card, border: `1px solid ${t.border}`, color: t.text }}>
+            <h2 className="text-lg font-semibold mb-1">Move {selectedIds.size} post{selectedIds.size === 1 ? '' : 's'} to…</h2>
+            <p className="text-xs mb-4" style={{ color: t.subtext }}>Pick a destination campaign. Captions, files and status come along.</p>
+            {otherCampaigns.length === 0 ? (
+              <p className="text-sm py-6 text-center" style={{ color: t.subtext }}>No other campaigns available.</p>
+            ) : (
+              <div className="space-y-1.5">
+                {otherCampaigns.map(c => (
+                  <button key={c.id} onClick={() => moveSelectedTo(c.id)} disabled={moving}
+                    className="w-full text-left px-3 py-2.5 rounded-lg transition-colors disabled:opacity-40 hover:opacity-80"
+                    style={{ border: `1px solid ${t.border}`, backgroundColor: t.bg }}>
+                    <div className="text-sm font-medium">{c.title}</div>
+                    {c.client_name && <div className="text-[11px]" style={{ color: t.subtext }}>{c.client_name}</div>}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end mt-5">
+              <button onClick={() => setMovePickerOpen(false)} disabled={moving}
+                className="text-xs px-4 py-1.5 rounded-full font-medium"
+                style={{ border: `1px solid ${t.border}`, color: t.subtext }}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {editingPost && campaign && (
         <EditModal state={editingPost} campaignId={campaign.id}
           onSave={updated => {
@@ -1294,6 +1350,11 @@ export default function CampaignDetailPage() {
           <div className="flex items-center gap-2">
             {selectMode ? (
               <>
+                <button onClick={openMovePicker} disabled={!selectedIds.size}
+                  className="text-xs px-4 py-1.5 rounded-full font-medium transition-colors disabled:opacity-40"
+                  style={{ backgroundColor: `${PINK}15`, border: `1px solid ${PINK}60`, color: PINK }}>
+                  Move {selectedIds.size ? selectedIds.size : ''}…
+                </button>
                 <button onClick={deleteSelected} disabled={!selectedIds.size}
                   className="text-xs px-4 py-1.5 rounded-full font-medium transition-colors disabled:opacity-40"
                   style={{ backgroundColor: '#ff6b6b15', border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>
