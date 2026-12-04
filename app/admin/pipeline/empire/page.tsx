@@ -10,6 +10,22 @@ import { supabase } from '@/lib/supabase'
 
 type Status = 'brief' | 'progress' | 'approval' | 'done'
 type Owner = 'Luke/Snaps' | 'Pete' | 'Ruth' | 'Unassigned'
+type CampaignPostAsset = {
+  id: string
+  file_url: string
+  thumbnail_url: string | null
+  file_type: string
+}
+type CampaignPost = {
+  id: string
+  caption: string | null
+  scheduled_date: string | null
+  status: string | null
+  campaign_id: string
+  campaign_title: string
+  assets: CampaignPostAsset[]
+}
+
 type Item = {
   id: string
   title: string
@@ -293,7 +309,7 @@ export default function EmpirePipelinePage() {
   const [pipelineId, setPipelineId] = useState<string | null>(null)
   const [shareToken, setShareToken] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  const [campaignPosts, setCampaignPosts] = useState<{ id: string; caption: string | null; scheduled_date: string | null; status: string | null; campaign_title: string }[]>([])
+  const [campaignPosts, setCampaignPosts] = useState<CampaignPost[]>([])
   const [view, setView] = useState<'cal' | 'list'>('cal')
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [filter, setFilter] = useState<Status | 'all'>('all')
@@ -374,14 +390,22 @@ export default function EmpirePipelinePage() {
       const { data: camps } = await supabase.from('campaigns').select('id, title').is('deleted_at', null).ilike('title', '%empire%')
       if (!camps?.length) return
       const { data: posts } = await supabase.from('posts')
-        .select('id, caption, scheduled_date, status, campaign_id')
+        .select('id, caption, scheduled_date, status, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position)')
         .in('campaign_id', camps.map(c => c.id))
         .is('deleted_at', null)
+        .eq('status', 'approved')
       const titleMap = new Map(camps.map(c => [c.id, c.title]))
-      setCampaignPosts((posts || []).map(p => ({
-        id: p.id, caption: p.caption, scheduled_date: p.scheduled_date, status: p.status,
-        campaign_title: titleMap.get(p.campaign_id) || 'Campaign',
-      })))
+      setCampaignPosts((posts || []).map(p => {
+        const rawAssets = (p.post_assets || []) as Array<CampaignPostAsset & { position: number }>
+        const assets = [...rawAssets].sort((a, b) => a.position - b.position)
+          .map(a => ({ id: a.id, file_url: a.file_url, thumbnail_url: a.thumbnail_url, file_type: a.file_type }))
+        return {
+          id: p.id, caption: p.caption, scheduled_date: p.scheduled_date, status: p.status,
+          campaign_id: p.campaign_id,
+          campaign_title: titleMap.get(p.campaign_id) || 'Campaign',
+          assets,
+        }
+      }))
     })()
   }, [])
 
@@ -633,7 +657,7 @@ export default function EmpirePipelinePage() {
         {tab === 'vibes' ? (
           <VibesEditor refs={references} newRef={newRef} setNewRef={setNewRef} onAdd={addReference} onDelete={deleteReference} />
         ) : tab === 'grid' ? (
-          <FeedGrid items={items} />
+          <FeedGrid items={items} campaignPosts={campaignPosts} />
         ) : (
           <>
         {/* Status counts — tappable filter chips */}
@@ -700,6 +724,9 @@ export default function EmpirePipelinePage() {
                 const isToday = key === today
                 const dayCampaignPosts = campaignByDate.get(key) || []
                 const totalCount = dayItems.length + dayCampaignPosts.length
+                const thumbPost = dayCampaignPosts[0]
+                const thumbAsset = thumbPost?.assets[0]
+                const thumbUrl = thumbAsset?.file_type === 'video' ? thumbAsset.thumbnail_url : thumbAsset?.file_url
                 return (
                   <button key={key}
                     onClick={() => totalCount > 0 ? setDayDetail(key) : newItem(key)}
@@ -709,8 +736,15 @@ export default function EmpirePipelinePage() {
                       border: `1px solid ${isToday ? PINK : 'rgba(0,0,0,0.08)'}`,
                       backgroundColor: isToday ? `${PINK}08` : '#fff',
                     }}>
-                    <div className="text-sm font-semibold leading-none" style={{ color: isToday ? PINK : '#333' }}>{d}</div>
-                    <div className="flex flex-col gap-1 flex-1 overflow-hidden">
+                    {thumbUrl && (
+                      <>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={thumbUrl} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                        <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(255,255,255,0.92) 0%, rgba(255,255,255,0.78) 55%, rgba(255,255,255,0.92) 100%)' }} />
+                      </>
+                    )}
+                    <div className="relative text-sm font-semibold leading-none" style={{ color: isToday ? PINK : '#333' }}>{d}</div>
+                    <div className="relative flex flex-col gap-1 flex-1 overflow-hidden">
                       {dayItems.slice(0, 3).map(it => {
                         const cfg = STATUS[it.status]
                         return (
@@ -828,7 +862,7 @@ export default function EmpirePipelinePage() {
 function DayDetailSheet({ dateKey, items, campaignPosts, onPickItem, onAdd, onClose }: {
   dateKey: string
   items: Item[]
-  campaignPosts: { id: string; caption: string | null; scheduled_date: string | null; status: string | null; campaign_title: string }[]
+  campaignPosts: CampaignPost[]
   onPickItem: (i: Item) => void
   onAdd: () => void
   onClose: () => void
@@ -1264,20 +1298,57 @@ function BulkAddModal({ text, setText, preview, setPreview, parse, saving, onSav
   )
 }
 
-function FeedGrid({ items }: { items: Item[] }) {
-  const dated = [...items].filter(i => i.date).sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-  if (dated.length === 0) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No scheduled posts yet.</p>
+type GridTile =
+  | { kind: 'post'; id: string; date: string | null; post: CampaignPost }
+  | { kind: 'plan'; id: string; date: string | null; item: Item }
+
+function FeedGrid({ items, campaignPosts }: { items: Item[]; campaignPosts: CampaignPost[] }) {
+  const tiles: GridTile[] = [
+    ...campaignPosts.filter(p => p.scheduled_date).map(p => ({ kind: 'post' as const, id: p.id, date: p.scheduled_date, post: p })),
+    ...items.filter(i => i.date).map(i => ({ kind: 'plan' as const, id: i.id, date: i.date, item: i })),
+  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+
+  if (tiles.length === 0) {
+    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No scheduled posts yet.</p>
+  }
   return (
     <div>
       <p className="text-xs mb-3" style={{ color: '#888' }}>
-        How the feed reads — newest first, same tiles the client sees in <strong>▦ Feed grid</strong> on the shared link.
+        How the feed reads — newest first. Approved campaign assets show as thumbnails; planned posts show as colored tiles.
       </p>
       <div className="grid grid-cols-3 gap-0.5" style={{ maxWidth: 560 }}>
-        {dated.map(it => {
+        {tiles.map(t => {
+          if (t.kind === 'post') {
+            const asset = t.post.assets[0]
+            const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
+            return (
+              <div key={t.id} className="aspect-square relative overflow-hidden" style={{ backgroundColor: '#f2f2f2' }}>
+                {thumb ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center text-[10px]" style={{ color: '#aaa' }}>No image</div>
+                )}
+                {t.post.assets.length > 1 && (
+                  <div className="absolute top-1.5 right-1.5 text-white text-[10px] font-semibold drop-shadow">⧉</div>
+                )}
+                {asset?.file_type === 'video' && (
+                  <div className="absolute top-1.5 right-1.5 text-white text-[12px] drop-shadow">▶</div>
+                )}
+                {t.date && (
+                  <div className="absolute bottom-1 left-1 text-[9px] font-semibold px-1 py-0.5 rounded"
+                    style={{ color: '#000', backgroundColor: 'rgba(255,255,255,0.9)' }}>
+                    {new Date(t.date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+                  </div>
+                )}
+              </div>
+            )
+          }
+          const it = t.item
           const cfg = STATUS[it.status]
           const platforms = (it.platform || []).filter(p => p !== 'Other')
           return (
-            <div key={it.id} className="aspect-square relative overflow-hidden flex flex-col p-2.5"
+            <div key={t.id} className="aspect-square relative overflow-hidden flex flex-col p-2.5"
               style={{ backgroundColor: cfg.bg, border: `1px solid ${cfg.border}` }}>
               <div className="flex items-center gap-1 mb-1">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: cfg.dot }} />
@@ -1299,7 +1370,7 @@ function FeedGrid({ items }: { items: Item[] }) {
         })}
       </div>
       <p className="text-[11px] mt-3" style={{ color: '#aaa' }}>
-        {dated.length} scheduled{items.filter(i => !i.date).length > 0 ? ` · ${items.filter(i => !i.date).length} undated not shown` : ''}
+        {tiles.filter(t => t.kind === 'post').length} approved · {tiles.filter(t => t.kind === 'plan').length} planned
       </p>
     </div>
   )

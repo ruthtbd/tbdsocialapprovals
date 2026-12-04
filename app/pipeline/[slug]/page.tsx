@@ -20,6 +20,14 @@ type Item = {
 }
 type Pipeline = { id: string; slug: string; title: string; client_name: string | null; accent: string | null }
 type Reference = { id: string; label: string; url: string; category: string | null; notes: string | null; position: number }
+type CampaignPost = {
+  id: string
+  caption: string | null
+  scheduled_date: string | null
+  status: string | null
+  campaign_title: string
+  assets: { id: string; file_url: string; thumbnail_url: string | null; file_type: string }[]
+}
 
 const STATUS: Record<Status, { label: string; dot: string; bg: string; border: string; text: string }> = {
   brief:    { label: 'To brief',     dot: '#3b82f6', bg: '#3b82f615', border: '#3b82f640', text: '#1e40af' },
@@ -45,6 +53,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
   const [pipeline, setPipeline] = useState<Pipeline | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [references, setReferences] = useState<Reference[]>([])
+  const [campaignPosts, setCampaignPosts] = useState<CampaignPost[]>([])
   const [error, setError] = useState<string | null>(null)
   const [tab, setTab] = useState<'plan' | 'grid' | 'vibes'>('plan')
   const [view, setView] = useState<'cal' | 'list'>('cal')
@@ -87,6 +96,15 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
       ])
       setItems(its || [])
       setReferences(refs || [])
+      // Also pull approved campaign posts tagged for this pipeline (via server API,
+      // since reviewer-scoped RLS on `posts` would otherwise hide them from pipeline viewers)
+      try {
+        const r = await fetch(`/api/pipeline-feed?slug=${encodeURIComponent(slug)}`)
+        if (r.ok) {
+          const body = await r.json()
+          setCampaignPosts(body.posts || [])
+        }
+      } catch { /* non-fatal — grid/calendar just won't show campaign thumbnails */ }
     }
     load()
     const { data: sub } = supabase.auth.onAuthStateChange((_e, session) => { if (session) load() })
@@ -129,6 +147,16 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
     items.forEach(i => { c[i.status]++ })
     return c
   }, [items])
+
+  const campaignByDate = useMemo(() => {
+    const m = new Map<string, CampaignPost[]>()
+    for (const p of campaignPosts) {
+      if (!p.scheduled_date) continue
+      if (!m.has(p.scheduled_date)) m.set(p.scheduled_date, [])
+      m.get(p.scheduled_date)!.push(p)
+    }
+    return m
+  }, [campaignPosts])
 
   if (!authChecked) return <div className="min-h-screen p-10 text-sm" style={{ color: '#888' }}>Loading…</div>
 
@@ -231,7 +259,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
         {tab === 'vibes' ? (
           <VibesPanel references={references} accent={accent} />
         ) : tab === 'grid' ? (
-          <FeedGrid items={items} accent={accent} />
+          <FeedGrid items={items} campaignPosts={campaignPosts} accent={accent} />
         ) : (
           <>
             <div className="grid grid-cols-4 gap-2 mb-5">
@@ -279,18 +307,32 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
                     if (d === null) return <div key={`b${i}`} className="aspect-square rounded-md" style={{ border: '1px dashed rgba(0,0,0,0.05)' }} />
                     const key = `${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`
                     const dayItems = byDate.get(key) || []
+                    const dayCampaignPosts = campaignByDate.get(key) || []
+                    const totalCount = dayItems.length + dayCampaignPosts.length
                     const isToday = key === today
+                    // First approved campaign post's cover → backdrop thumbnail for the cell
+                    const thumbPost = dayCampaignPosts[0]
+                    const thumb = thumbPost?.assets[0]?.file_type === 'video'
+                      ? thumbPost?.assets[0]?.thumbnail_url
+                      : thumbPost?.assets[0]?.file_url
                     return (
-                      <button key={key} onClick={() => dayItems.length > 0 && setDayDetail(key)}
+                      <button key={key} onClick={() => totalCount > 0 && setDayDetail(key)}
                         className="rounded-lg p-2 relative overflow-hidden text-left flex flex-col gap-1.5"
                         style={{
                           minHeight: '150px',
                           border: `1px solid ${isToday ? accent : 'rgba(0,0,0,0.08)'}`,
                           backgroundColor: isToday ? `${accent}08` : '#fff',
-                          cursor: dayItems.length > 0 ? 'pointer' : 'default',
+                          cursor: totalCount > 0 ? 'pointer' : 'default',
                         }}>
-                        <div className="text-sm font-semibold leading-none" style={{ color: isToday ? accent : '#333' }}>{d}</div>
-                        <div className="flex flex-col gap-1 flex-1 overflow-hidden">
+                        {thumb && (
+                          <>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                            <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(255,255,255,0.75) 0%, rgba(255,255,255,0.4) 100%)' }} />
+                          </>
+                        )}
+                        <div className="relative text-sm font-semibold leading-none" style={{ color: isToday ? accent : '#333' }}>{d}</div>
+                        <div className="relative flex flex-col gap-1 flex-1 overflow-hidden">
                           {dayItems.slice(0, 3).map(it => {
                             const cfg = STATUS[it.status]
                             return (
@@ -303,9 +345,18 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
                               </div>
                             )
                           })}
-                          {dayItems.length > 3 && (
+                          {dayCampaignPosts.slice(0, Math.max(0, 3 - dayItems.length)).map(p => (
+                            <div key={p.id} className="rounded px-1.5 py-1 text-[11px] leading-snug italic"
+                              style={{
+                                backgroundColor: 'rgba(255,255,255,0.9)', color: '#333', border: '1px dashed rgba(0,0,0,0.2)',
+                                display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden',
+                              }}>
+                              📎 {p.caption || p.campaign_title}
+                            </div>
+                          ))}
+                          {totalCount > 3 && (
                             <div className="text-[10px] px-0.5 font-medium" style={{ color: accent }}>
-                              +{dayItems.length - 3} more
+                              +{totalCount - 3} more
                             </div>
                           )}
                         </div>
@@ -388,34 +439,60 @@ function ItemList({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void 
   )
 }
 
-function FeedGrid({ items, accent }: { items: Item[]; accent: string }) {
-  // Only dated items get a tile — grid mimics how the feed will actually be seen.
-  // Sorted newest-first like IG. Items with the same date stack in given order.
-  const dated = items.filter(i => i.post_date).sort((a, b) =>
-    (b.post_date || '').localeCompare(a.post_date || '')
-  )
-  if (dated.length === 0) {
-    return (
-      <p className="text-sm py-10 text-center" style={{ color: '#888' }}>
-        No scheduled posts yet.
-      </p>
-    )
+type GridTile =
+  | { kind: 'post'; id: string; date: string | null; post: CampaignPost }
+  | { kind: 'plan'; id: string; date: string | null; item: Item }
+
+function FeedGrid({ items, campaignPosts, accent }: { items: Item[]; campaignPosts: CampaignPost[]; accent: string }) {
+  // Combined grid: approved campaign posts (with real thumbnails) + pipeline items on their own dates.
+  // Newest-first, mirroring how the feed will read.
+  const tiles: GridTile[] = [
+    ...campaignPosts.filter(p => p.scheduled_date).map(p => ({ kind: 'post' as const, id: p.id, date: p.scheduled_date, post: p })),
+    ...items.filter(i => i.post_date).map(i => ({ kind: 'plan' as const, id: i.id, date: i.post_date, item: i })),
+  ].sort((a, b) => (b.date || '').localeCompare(a.date || ''))
+
+  if (tiles.length === 0) {
+    return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No scheduled posts yet.</p>
   }
   return (
     <div>
       <p className="text-xs mb-3" style={{ color: '#888' }}>
-        How the feed will read, newest first. Colors mirror the Plan status.
+        How the feed will read, newest first. Approved assets have thumbnails; planned posts without assets show as colored tiles.
       </p>
       <div className="grid grid-cols-3 gap-0.5" style={{ maxWidth: 560 }}>
-        {dated.map(it => {
+        {tiles.map(t => {
+          if (t.kind === 'post') {
+            const asset = t.post.assets[0]
+            const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
+            return (
+              <div key={t.id} className="aspect-square relative overflow-hidden" style={{ backgroundColor: '#f2f2f2' }}>
+                {thumb ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center text-[10px]" style={{ color: '#aaa' }}>No image</div>
+                )}
+                {t.post.assets.length > 1 && (
+                  <div className="absolute top-1.5 right-1.5 text-white text-[10px] font-semibold drop-shadow">⧉</div>
+                )}
+                {asset?.file_type === 'video' && (
+                  <div className="absolute top-1.5 right-1.5 text-white text-[12px] drop-shadow">▶</div>
+                )}
+                {t.date && (
+                  <div className="absolute bottom-1 left-1 text-[9px] font-semibold px-1 py-0.5 rounded"
+                    style={{ color: '#000', backgroundColor: 'rgba(255,255,255,0.9)' }}>
+                    {new Date(t.date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+                  </div>
+                )}
+              </div>
+            )
+          }
+          const it = t.item
           const cfg = STATUS[it.status]
           const platforms = (it.platform || []).filter(p => p !== 'Other')
           return (
-            <div key={it.id} className="aspect-square relative overflow-hidden flex flex-col p-2.5"
-              style={{
-                backgroundColor: cfg.bg,
-                border: `1px solid ${cfg.border}`,
-              }}>
+            <div key={t.id} className="aspect-square relative overflow-hidden flex flex-col p-2.5"
+              style={{ backgroundColor: cfg.bg, border: `1px solid ${cfg.border}` }}>
               <div className="flex items-center gap-1 mb-1">
                 <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: cfg.dot }} />
                 <span className="text-[9px] font-semibold uppercase tracking-wide" style={{ color: cfg.text }}>
@@ -423,10 +500,7 @@ function FeedGrid({ items, accent }: { items: Item[]; accent: string }) {
                 </span>
               </div>
               <p className="text-[11px] leading-snug font-medium flex-1 overflow-hidden"
-                style={{
-                  color: cfg.text,
-                  display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical',
-                }}>
+                style={{ color: cfg.text, display: '-webkit-box', WebkitLineClamp: 6, WebkitBoxOrient: 'vertical' }}>
                 {it.title}
               </p>
               {platforms.length > 0 && (
@@ -439,7 +513,7 @@ function FeedGrid({ items, accent }: { items: Item[]; accent: string }) {
         })}
       </div>
       <p className="text-[11px] mt-3" style={{ color: '#aaa' }}>
-        {dated.length} scheduled{items.filter(i => !i.post_date).length > 0 ? ` · ${items.filter(i => !i.post_date).length} undated not shown` : ''}
+        {tiles.filter(t => t.kind === 'post').length} approved · {tiles.filter(t => t.kind === 'plan').length} planned
       </p>
     </div>
   )
