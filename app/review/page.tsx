@@ -58,7 +58,7 @@ export default function ReviewerHome() {
     setError(null); setSending(true)
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim(),
-      options: { emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/review` : undefined },
+      options: { emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/auth/callback?next=${encodeURIComponent('/review')}` : undefined },
     })
     setSending(false)
     if (error) { setError(error.message); return }

@@ -35,7 +35,7 @@ function LoginInner() {
     const { error } = await supabase.auth.signInWithOtp({
       email: email.trim().toLowerCase(),
       options: {
-        emailRedirectTo: `${origin}/admin/login`,
+        emailRedirectTo: `${origin}/auth/callback?next=${encodeURIComponent(nextPath.startsWith('/admin') ? nextPath : '/admin')}`,
         shouldCreateUser: false,
       },
     })

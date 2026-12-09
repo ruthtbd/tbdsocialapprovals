@@ -119,7 +119,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
       email: email.trim(),
       options: {
         shouldCreateUser: true,
-        emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/pipeline/${slug}` : undefined,
+        emailRedirectTo: typeof window !== 'undefined' ? `${window.location.origin}/auth/callback?next=${encodeURIComponent(`/pipeline/${slug}`)}` : undefined,
       },
     })
     setSending(false)
