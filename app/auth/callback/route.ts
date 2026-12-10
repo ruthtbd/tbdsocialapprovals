@@ -1,9 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
 
 // Supabase magic-link PKCE callback.
-// Exchanges ?code=... for a session (writes auth cookies) then redirects to `next`.
+// Exchanges ?code=... for a session and attaches auth cookies to the redirect response.
 export async function GET(req: NextRequest) {
   const { searchParams, origin } = new URL(req.url)
   const code = searchParams.get('code')
@@ -13,15 +12,18 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(`${origin}${next}`)
   }
 
-  const cookieStore = await cookies()
+  // Build the redirect first so cookies set during exchangeCodeForSession
+  // land on THIS response (returning a new redirect later would drop them).
+  const response = NextResponse.redirect(`${origin}${next}`)
+
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
     {
       cookies: {
-        getAll() { return cookieStore.getAll() },
+        getAll() { return req.cookies.getAll() },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options))
+          cookiesToSet.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
         },
       },
     }
@@ -31,5 +33,5 @@ export async function GET(req: NextRequest) {
   if (error) {
     return NextResponse.redirect(`${origin}${next}?auth_error=${encodeURIComponent(error.message)}`)
   }
-  return NextResponse.redirect(`${origin}${next}`)
+  return response
 }
