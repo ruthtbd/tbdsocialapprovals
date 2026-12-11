@@ -685,7 +685,7 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
           👁 View-only — you&apos;re not listed as an approver on these campaigns.
         </div>
       )}
-      <div className="space-y-4">
+      <div className="space-y-2">
         {posts.map(post => {
           const platforms = parsePlatforms(post.platform)
           const asset = post.assets[0]
@@ -694,71 +694,80 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
           const isChanges = post.myStatus === 'changes_requested'
           const isRejected = post.myStatus === 'rejected'
           const borderColor = isApproved ? `${accent}60` : (isChanges || isRejected) ? '#ff6b6b60' : 'rgba(0,0,0,0.1)'
+          const [expanded, dateChip] = [post.showFeedback || isChanges || isRejected, post.scheduled_date ? new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : null]
           return (
-            <div key={post.id} className="rounded-2xl overflow-hidden" style={{ border: `1px solid ${borderColor}`, backgroundColor: '#fff' }}>
-              {thumb && (
-                <div className="relative w-full" style={{ backgroundColor: '#f2f2f2', aspectRatio: '1 / 1' }}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
-                  {post.assets.length > 1 && (
-                    <div className="absolute top-2 right-2 text-white text-xs font-semibold drop-shadow">⧉ {post.assets.length}</div>
+            <div key={post.id} className="rounded-xl overflow-hidden" style={{ border: `1px solid ${borderColor}`, backgroundColor: '#fff' }}>
+              <div className="flex gap-3 p-2.5">
+                {thumb ? (
+                  <div className="shrink-0 relative" style={{ width: 72, height: 72, backgroundColor: '#f2f2f2', borderRadius: 8, overflow: 'hidden' }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                    {post.assets.length > 1 && <div className="absolute top-0.5 right-0.5 text-white text-[9px] font-semibold drop-shadow">⧉</div>}
+                    {asset?.file_type === 'video' && <div className="absolute top-0.5 left-0.5 text-white text-[10px] drop-shadow">▶</div>}
+                  </div>
+                ) : (
+                  <div className="shrink-0" style={{ width: 72, height: 72, backgroundColor: '#f2f2f2', borderRadius: 8 }} />
+                )}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {dateChip && <span className="text-[10px] font-semibold" style={{ color: accent }}>{dateChip}</span>}
+                    {platforms.slice(0, 3).map(p => (
+                      <span key={p} className="text-[9px] uppercase tracking-wide px-1.5 rounded-full"
+                        style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666' }}>{p === 'Instagram' ? 'IG' : p === 'TikTok' ? 'TT' : p}</span>
+                    ))}
+                  </div>
+                  {post.caption && (
+                    <p className="text-[12px] leading-snug mt-1" style={{ color: '#333', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                      {post.caption}
+                    </p>
                   )}
-                  {asset?.file_type === 'video' && (
-                    <div className="absolute top-2 left-2 text-white text-sm drop-shadow">▶</div>
+                </div>
+                {!post.myReviewerId ? (
+                  <span className="shrink-0 self-start text-[10px] uppercase px-2 py-0.5 rounded-full" style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666' }}>
+                    {post.status || 'pending'}
+                  </span>
+                ) : isApproved ? (
+                  <button onClick={() => act(post.id, null)} disabled={post.submitting}
+                    className="shrink-0 self-start text-[10px] font-semibold px-2.5 py-1 rounded-full"
+                    style={{ backgroundColor: `${accent}20`, color: accent }} title="Undo approval">
+                    ✓ Approved
+                  </button>
+                ) : (
+                  <div className="shrink-0 flex gap-1">
+                    <button onClick={() => act(post.id, 'approved')} disabled={post.submitting}
+                      title="Approve"
+                      className="w-8 h-8 rounded-full text-sm font-bold text-black disabled:opacity-40"
+                      style={{ backgroundColor: accent }}>✓</button>
+                    <button onClick={() => setPosts(p => p.map(x => x.id === post.id ? { ...x, showFeedback: !x.showFeedback } : x))} disabled={post.submitting}
+                      title="Changes / Reject"
+                      className="w-8 h-8 rounded-full text-sm disabled:opacity-40"
+                      style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>✎</button>
+                  </div>
+                )}
+              </div>
+              {expanded && post.myReviewerId && !isApproved && (
+                <div className="px-2.5 pb-2.5 space-y-2" style={{ borderTop: '1px solid rgba(0,0,0,0.05)' }}>
+                  <textarea value={post.feedbackDraft}
+                    onChange={e => setPosts(p => p.map(x => x.id === post.id ? { ...x, feedbackDraft: e.target.value } : x))}
+                    placeholder="What needs changing?"
+                    rows={2}
+                    className="w-full rounded-lg px-3 py-2 text-xs focus:outline-none mt-2"
+                    style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
+                  <div className="flex gap-1.5">
+                    <button onClick={() => act(post.id, 'changes_requested')} disabled={post.submitting}
+                      className="flex-1 py-1.5 rounded-full text-xs font-medium disabled:opacity-40"
+                      style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Request changes</button>
+                    <button onClick={() => act(post.id, 'rejected')} disabled={post.submitting}
+                      className="flex-1 py-1.5 rounded-full text-xs font-medium disabled:opacity-40"
+                      style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
+                  </div>
+                  {(isChanges || isRejected) && post.feedbackDraft && (
+                    <p className="text-[10px]" style={{ color: '#888' }}>
+                      {isRejected ? 'Rejected' : 'Changes requested'}: &quot;{post.feedbackDraft.slice(0, 80)}{post.feedbackDraft.length > 80 ? '…' : ''}&quot;
+                    </p>
                   )}
                 </div>
               )}
-              <div className="p-4 space-y-3">
-                <div className="flex items-center gap-2 flex-wrap">
-                  {platforms.map(p => (
-                    <span key={p} className="text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide"
-                      style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666', border: '1px solid rgba(0,0,0,0.1)' }}>{p}</span>
-                  ))}
-                  {post.scheduled_date && (
-                    <span className="text-[11px] font-medium" style={{ color: accent }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span>
-                  )}
-                </div>
-                {post.caption && <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>}
-
-                {!post.myReviewerId ? (
-                  <div className="text-xs rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666' }}>
-                    Status: <strong style={{ color: '#000' }}>{post.status || 'pending'}</strong>
-                  </div>
-                ) : isApproved ? (
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="text-sm font-medium py-2 px-4 rounded-full" style={{ backgroundColor: `${accent}20`, color: accent }}>✓ You approved</div>
-                    <button onClick={() => act(post.id, null)} disabled={post.submitting}
-                      className="text-xs px-3 py-1.5 rounded-full" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>Undo</button>
-                  </div>
-                ) : (
-                  <>
-                    {post.showFeedback && (
-                      <textarea value={post.feedbackDraft}
-                        onChange={e => setPosts(p => p.map(x => x.id === post.id ? { ...x, feedbackDraft: e.target.value } : x))}
-                        placeholder="Add a note so we know what to change"
-                        rows={3}
-                        className="w-full rounded-xl px-4 py-2.5 text-sm focus:outline-none"
-                        style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
-                    )}
-                    <div className="grid grid-cols-3 gap-2">
-                      <button onClick={() => act(post.id, 'approved')} disabled={post.submitting}
-                        className="py-3 rounded-full text-sm font-semibold text-black disabled:opacity-40"
-                        style={{ backgroundColor: accent }}>✓ Approve</button>
-                      <button onClick={() => act(post.id, 'changes_requested')} disabled={post.submitting}
-                        className="py-3 rounded-full text-sm font-medium disabled:opacity-40"
-                        style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Changes</button>
-                      <button onClick={() => act(post.id, 'rejected')} disabled={post.submitting}
-                        className="py-3 rounded-full text-sm font-medium disabled:opacity-40"
-                        style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
-                    </div>
-                    {(isChanges || isRejected) && (
-                      <p className="text-[11px] text-center" style={{ color: '#888' }}>
-                        You requested {isRejected ? 'rejection' : 'changes'}.{post.feedbackDraft ? ` "${post.feedbackDraft.slice(0, 80)}${post.feedbackDraft.length > 80 ? '…' : ''}"` : ''}
-                      </p>
-                    )}
-                  </>
-                )}
-              </div>
             </div>
           )
         })}
