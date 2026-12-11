@@ -326,6 +326,7 @@ export default function EmpirePipelinePage() {
   const [bulkText, setBulkText] = useState('')
   const [bulkPreview, setBulkPreview] = useState<Omit<Item, 'id'>[] | null>(null)
   const [bulkSaving, setBulkSaving] = useState(false)
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null)
 
   // Load pipeline + items from Supabase
   useEffect(() => {
@@ -463,6 +464,49 @@ export default function EmpirePipelinePage() {
     if (error) { alert('Delete failed: ' + error.message); return }
     setItems(p => p.filter(x => x.id !== id))
     setEditing(null)
+  }
+  // --- Drag & drop: move a pipeline item or a campaign post to a new day ---
+  async function moveItemToDate(itemId: string, newDate: string) {
+    const prev = items.find(x => x.id === itemId)
+    if (!prev || prev.date === newDate) return
+    setItems(p => p.map(x => x.id === itemId ? { ...x, date: newDate } : x))
+    const { error } = await supabase.from('pipeline_items').update({ post_date: newDate }).eq('id', itemId)
+    if (error) {
+      alert('Move failed: ' + error.message)
+      setItems(p => p.map(x => x.id === itemId ? prev : x))
+    }
+  }
+  async function moveCampaignPostToDate(postId: string, newDate: string) {
+    const prev = campaignPosts.find(p => p.id === postId)
+    if (!prev || prev.scheduled_date === newDate) return
+    setCampaignPosts(p => p.map(x => x.id === postId ? { ...x, scheduled_date: newDate } : x))
+    const { error } = await supabase.from('posts').update({ scheduled_date: newDate }).eq('id', postId)
+    if (error) {
+      alert('Move failed: ' + error.message)
+      setCampaignPosts(p => p.map(x => x.id === postId ? prev : x))
+    }
+  }
+  function handleDrop(e: React.DragEvent, newDate: string) {
+    e.preventDefault()
+    const raw = e.dataTransfer.getData('application/pipeline-drag')
+    if (!raw) return
+    try {
+      const { kind, id } = JSON.parse(raw) as { kind: 'item' | 'post'; id: string }
+      if (kind === 'item') moveItemToDate(id, newDate)
+      else if (kind === 'post') moveCampaignPostToDate(id, newDate)
+    } catch { /* bad payload — ignore */ }
+  }
+  // --- Edit campaign posts (caption, scheduled_date, status) from the pipeline view ---
+  const [editingPost, setEditingPost] = useState<CampaignPost | null>(null)
+  async function saveCampaignPost(updated: CampaignPost) {
+    const { error } = await supabase.from('posts').update({
+      caption: updated.caption,
+      scheduled_date: updated.scheduled_date,
+      status: updated.status,
+    }).eq('id', updated.id)
+    if (error) { alert('Save failed: ' + error.message); return }
+    setCampaignPosts(p => p.map(x => x.id === updated.id ? updated : x))
+    setEditingPost(null)
   }
   async function loadSeedData() {
     if (!pipelineId) return
@@ -729,14 +773,19 @@ export default function EmpirePipelinePage() {
                 const thumbPost = dayCampaignPosts[0]
                 const thumbAsset = thumbPost?.assets[0]
                 const thumbUrl = thumbAsset?.file_type === 'video' ? thumbAsset.thumbnail_url : thumbAsset?.file_url
+                const isDragOver = dragOverKey === key
                 return (
                   <button key={key}
                     onClick={() => totalCount > 0 ? setDayDetail(key) : newItem(key)}
+                    onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dragOverKey !== key) setDragOverKey(key) }}
+                    onDragLeave={() => { if (dragOverKey === key) setDragOverKey(null) }}
+                    onDrop={(e) => { setDragOverKey(null); handleDrop(e, key) }}
                     className="rounded-lg p-2 relative overflow-hidden text-left transition-colors flex flex-col gap-1.5"
                     style={{
                       minHeight: '150px',
-                      border: `1px solid ${isToday ? PINK : 'rgba(0,0,0,0.08)'}`,
-                      backgroundColor: isToday ? `${PINK}08` : '#fff',
+                      border: `1px solid ${isDragOver ? PINK : isToday ? PINK : 'rgba(0,0,0,0.08)'}`,
+                      backgroundColor: isDragOver ? `${PINK}25` : isToday ? `${PINK}08` : '#fff',
+                      boxShadow: isDragOver ? `0 0 0 2px ${PINK}` : undefined,
                     }}>
                     {thumbUrl && (
                       <>
@@ -750,7 +799,9 @@ export default function EmpirePipelinePage() {
                       {dayItems.slice(0, 3).map(it => {
                         const cfg = STATUS[it.status]
                         return (
-                          <div key={it.id} className="rounded px-1.5 py-1 text-[11px] leading-snug"
+                          <div key={it.id} draggable
+                            onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/pipeline-drag', JSON.stringify({ kind: 'item', id: it.id })) }}
+                            className="rounded px-1.5 py-1 text-[11px] leading-snug cursor-move"
                             style={{
                               backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}`,
                               display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
@@ -760,12 +811,14 @@ export default function EmpirePipelinePage() {
                         )
                       })}
                       {dayCampaignPosts.slice(0, Math.max(0, 3 - dayItems.length)).map(p => (
-                        <div key={p.id} className="rounded px-1.5 py-1 text-[11px] leading-snug italic"
+                        <div key={p.id} draggable
+                          onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/pipeline-drag', JSON.stringify({ kind: 'post', id: p.id })) }}
+                          className="rounded px-1.5 py-1 text-[11px] leading-snug italic cursor-move"
                           style={{
                             backgroundColor: 'rgba(0,0,0,0.04)', color: '#666', border: '1px dashed rgba(0,0,0,0.15)',
                             display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden',
                           }}
-                          title={`From ${p.campaign_title}`}>
+                          title={`From ${p.campaign_title} — drag to another day to reschedule`}>
                           📎 {p.caption || 'Untitled'}
                         </div>
                       ))}
@@ -830,6 +883,7 @@ export default function EmpirePipelinePage() {
           items={byDate.get(dayDetail) || []}
           campaignPosts={campaignByDate.get(dayDetail) || []}
           onPickItem={(it) => { setDayDetail(null); setEditing(it) }}
+          onPickPost={(p) => { setDayDetail(null); setEditingPost(p) }}
           onAdd={() => { setDayDetail(null); newItem(dayDetail) }}
           onClose={() => setDayDetail(null)}
         />
@@ -838,6 +892,11 @@ export default function EmpirePipelinePage() {
       {/* Edit modal — bottom sheet on mobile, centered on desktop */}
       {editing && (
         <EditModal item={editing} onSave={saveItem} onDelete={editing.id ? () => deleteItem(editing.id) : undefined} onClose={() => setEditing(null)} />
+      )}
+
+      {/* Edit a campaign post (caption / date / status) straight from the pipeline */}
+      {editingPost && (
+        <CampaignPostEditModal post={editingPost} onSave={saveCampaignPost} onClose={() => setEditingPost(null)} />
       )}
 
       {/* Bulk-add modal — paste a list, review, save */}
@@ -861,11 +920,12 @@ export default function EmpirePipelinePage() {
   )
 }
 
-function DayDetailSheet({ dateKey, items, campaignPosts, onPickItem, onAdd, onClose }: {
+function DayDetailSheet({ dateKey, items, campaignPosts, onPickItem, onPickPost, onAdd, onClose }: {
   dateKey: string
   items: Item[]
   campaignPosts: CampaignPost[]
   onPickItem: (i: Item) => void
+  onPickPost: (p: CampaignPost) => void
   onAdd: () => void
   onClose: () => void
 }) {
@@ -916,14 +976,16 @@ function DayDetailSheet({ dateKey, items, campaignPosts, onPickItem, onAdd, onCl
           <div className="space-y-2">
             <p className="text-[10px] uppercase tracking-widest pt-2" style={{ color: '#888' }}>From campaigns</p>
             {campaignPosts.map(p => (
-              <div key={p.id} className="w-full rounded-xl p-3 flex items-start gap-3 text-left"
+              <button key={p.id} onClick={() => onPickPost(p)}
+                className="w-full rounded-xl p-3 flex items-start gap-3 text-left transition-opacity hover:opacity-80"
                 style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px dashed rgba(0,0,0,0.15)' }}>
                 <span className="shrink-0 text-base">📎</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm italic" style={{ color: '#333' }}>{p.caption || 'Untitled'}</p>
                   <p className="text-xs mt-0.5" style={{ color: '#888' }}>{p.campaign_title}{p.status ? ` · ${p.status}` : ''}</p>
                 </div>
-              </div>
+                <span className="shrink-0 text-xs" style={{ color: '#aaa' }}>Edit ›</span>
+              </button>
             ))}
           </div>
         )}
@@ -1296,6 +1358,71 @@ function BulkAddModal({ text, setText, preview, setPreview, parse, saving, onSav
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+function CampaignPostEditModal({ post, onSave, onClose }: {
+  post: CampaignPost
+  onSave: (p: CampaignPost) => void | Promise<void>
+  onClose: () => void
+}) {
+  const [draft, setDraft] = useState<CampaignPost>(post)
+  const [saving, setSaving] = useState(false)
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setSaving(true)
+    await onSave(draft)
+    setSaving(false)
+  }
+  return (
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4" style={{ backgroundColor: 'rgba(0,0,0,0.4)' }} onClick={onClose}>
+      <form onSubmit={submit} onClick={e => e.stopPropagation()}
+        className="w-full md:max-w-md bg-white rounded-t-3xl md:rounded-3xl p-5 md:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Edit post · {draft.campaign_title}</p>
+            <h2 className="text-base font-bold mt-0.5" style={{ color: '#000' }}>From the approved campaign</h2>
+          </div>
+          <button type="button" onClick={onClose} className="w-8 h-8 rounded-full" style={{ color: '#888' }}>✕</button>
+        </div>
+        {draft.assets[0] && (
+          <div className="rounded-xl overflow-hidden" style={{ backgroundColor: '#f2f2f2', aspectRatio: '1 / 1' }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={(draft.assets[0].file_type === 'video' ? draft.assets[0].thumbnail_url : draft.assets[0].file_url) || ''} alt="" className="w-full h-full object-cover" />
+          </div>
+        )}
+        <label className="block">
+          <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Caption</span>
+          <textarea value={draft.caption || ''} onChange={e => setDraft({ ...draft, caption: e.target.value })}
+            rows={4} className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
+            style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
+        </label>
+        <label className="block">
+          <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Scheduled date</span>
+          <input type="date" value={draft.scheduled_date || ''} onChange={e => setDraft({ ...draft, scheduled_date: e.target.value || null })}
+            className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
+            style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
+        </label>
+        <label className="block">
+          <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Status</span>
+          <select value={draft.status || ''} onChange={e => setDraft({ ...draft, status: e.target.value || null })}
+            className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
+            style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }}>
+            <option value="">Pending (no review yet)</option>
+            <option value="approved">Approved</option>
+            <option value="changes_requested">Changes requested</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </label>
+        <div className="flex gap-2 pt-2">
+          <button type="button" onClick={onClose} className="flex-1 py-3 rounded-full text-sm font-medium"
+            style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#666' }}>Cancel</button>
+          <button type="submit" disabled={saving}
+            className="flex-1 py-3 rounded-full text-sm font-semibold text-black disabled:opacity-40"
+            style={{ backgroundColor: PINK }}>{saving ? 'Saving…' : 'Save'}</button>
+        </div>
+      </form>
     </div>
   )
 }
