@@ -34,7 +34,7 @@ const STATUS: Record<Status, { label: string; dot: string; bg: string; border: s
   brief:    { label: 'To brief',     dot: '#3b82f6', bg: '#3b82f615', border: '#3b82f640', text: '#1e40af' },
   progress: { label: 'In progress',  dot: '#eab308', bg: '#eab30815', border: '#eab30840', text: '#854d0e' },
   approval: { label: 'Out for approval', dot: '#f6a7d7', bg: '#f6a7d715', border: '#f6a7d760', text: '#9d174d' },
-  done:     { label: 'Created',      dot: '#10b981', bg: '#10b98115', border: '#10b98140', text: '#065f46' },
+  done:     { label: 'Approved',     dot: '#10b981', bg: '#10b98115', border: '#10b98140', text: '#065f46' },
 }
 
 const PINK = '#f6a7d7'
@@ -314,11 +314,6 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
                     const dayCampaignPosts = campaignByDate.get(key) || []
                     const totalCount = dayItems.length + dayCampaignPosts.length
                     const isToday = key === today
-                    // First approved campaign post's cover → backdrop thumbnail for the cell
-                    const thumbPost = dayCampaignPosts[0]
-                    const thumb = thumbPost?.assets[0]?.file_type === 'video'
-                      ? thumbPost?.assets[0]?.thumbnail_url
-                      : thumbPost?.assets[0]?.file_url
                     return (
                       <button key={key} onClick={() => totalCount > 0 && setDayDetail(key)}
                         className="rounded-lg p-2 relative overflow-hidden text-left flex flex-col gap-1.5"
@@ -328,13 +323,6 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
                           backgroundColor: isToday ? `${accent}08` : '#fff',
                           cursor: totalCount > 0 ? 'pointer' : 'default',
                         }}>
-                        {thumb && (
-                          <>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
-                            <div className="absolute inset-0" style={{ background: 'linear-gradient(to bottom, rgba(255,255,255,0.75) 0%, rgba(255,255,255,0.4) 100%)' }} />
-                          </>
-                        )}
                         <div className="relative text-sm font-semibold leading-none" style={{ color: isToday ? accent : '#333' }}>{d}</div>
                         <div className="relative flex flex-col gap-1 flex-1 overflow-hidden">
                           {dayItems.slice(0, 3).map(it => {
