@@ -389,7 +389,9 @@ export default function EmpirePipelinePage() {
   // already-approved content calendar on the same grid. These are read-only references.
   useEffect(() => {
     (async () => {
-      const { data: camps } = await supabase.from('campaigns').select('id, title').is('deleted_at', null).ilike('title', '%empire%')
+      // Pull in posts from the client-facing "Empire Of The Sun" campaigns only
+      // (not the HQ or Internal variants).
+      const { data: camps } = await supabase.from('campaigns').select('id, title').is('deleted_at', null).eq('client_name', 'Empire Of The Sun')
       if (!camps?.length) return
       const { data: posts } = await supabase.from('posts')
         .select('id, caption, scheduled_date, status, platform, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position)')

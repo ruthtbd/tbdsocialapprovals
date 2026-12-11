@@ -42,15 +42,19 @@ export async function GET(req: Request) {
     if (!viewer) return NextResponse.json({ error: 'not a viewer' }, { status: 403 })
   }
 
-  // Match the admin page's title-based heuristic. For now the only slug is 'empire',
-  // so match campaigns with "empire" in the title. Extend here when more pipelines exist.
-  const titleMatch = slug === 'empire' ? '%empire%' : `%${slug}%`
+  // Pipeline → campaign mapping. Keep it explicit so we never pick up the wrong
+  // internal/HQ client campaign by accident.
+  const PIPELINE_CLIENT_NAME: Record<string, string> = {
+    empire: 'Empire Of The Sun',
+  }
+  const clientName = PIPELINE_CLIENT_NAME[slug]
+  if (!clientName) return NextResponse.json({ posts: [] })
 
   const { data: camps } = await sb
     .from('campaigns')
     .select('id, title, client_name')
     .is('deleted_at', null)
-    .ilike('title', titleMatch)
+    .eq('client_name', clientName)
   if (!camps?.length) return NextResponse.json({ posts: [] })
 
   const { data: posts } = await sb
