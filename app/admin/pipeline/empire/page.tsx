@@ -6,6 +6,7 @@
 // Also pulls in posts from any Supabase campaign titled "Empire…" as read-only reference entries.
 
 import { useEffect, useMemo, useState } from 'react'
+import { MediaCarousel } from '@/components/MediaCarousel'
 import { supabase } from '@/lib/supabase'
 
 type Status = 'brief' | 'progress' | 'approval' | 'done'
@@ -1529,7 +1530,6 @@ function AdminApprovalsPanel({ campaignPosts, onStatusChange }: {
 }) {
   const [feedback, setFeedback] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState<Record<string, boolean>>({})
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
 
   const sorted = [...campaignPosts].sort((a, b) => (a.scheduled_date || '9999').localeCompare(b.scheduled_date || '9999'))
   if (sorted.length === 0) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No linked campaign posts yet.</p>
@@ -1556,79 +1556,66 @@ function AdminApprovalsPanel({ campaignPosts, onStatusChange }: {
       <div className="mb-4 rounded-2xl p-3 text-xs" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: PINK }}>
         👁 Admin view — actions here write directly to the post&apos;s status, independent of the client approval math.
       </div>
-      <div className="space-y-2">
-        {sorted.map(post => {
-          const asset = post.assets[0]
-          const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
+      <div className="space-y-6">
+        {sorted.map((post, i) => {
           const platforms = (() => { try { return JSON.parse(post.platform || '[]') as string[] } catch { return [] } })()
           const isApproved = post.status === 'approved'
           const isChanges = post.status === 'changes_requested'
           const isRejected = post.status === 'rejected'
-          const borderColor = isApproved ? `${PINK}60` : (isChanges || isRejected) ? '#ff6b6b60' : 'rgba(0,0,0,0.1)'
+          const borderColor = isApproved ? `${PINK}40` : (isChanges || isRejected) ? '#ff6b6b40' : 'rgba(0,0,0,0.1)'
           const busy = submitting[post.id]
-          const isExpanded = !!expanded[post.id]
-          const dateChip = post.scheduled_date ? new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : null
+          const fb = feedback[post.id] ?? ''
           return (
-            <div key={post.id} className="rounded-xl overflow-hidden" style={{ border: `1px solid ${borderColor}`, backgroundColor: '#fff' }}>
-              <div className="flex gap-3 p-2.5">
-                {thumb ? (
-                  <div className="shrink-0 relative" style={{ width: 72, height: 72, backgroundColor: '#f2f2f2', borderRadius: 8, overflow: 'hidden' }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
-                    {post.assets.length > 1 && <div className="absolute top-0.5 right-0.5 text-white text-[9px] font-semibold drop-shadow">⧉</div>}
-                    {asset?.file_type === 'video' && <div className="absolute top-0.5 left-0.5 text-white text-[10px] drop-shadow">▶</div>}
-                  </div>
-                ) : (
-                  <div className="shrink-0" style={{ width: 72, height: 72, backgroundColor: '#f2f2f2', borderRadius: 8 }} />
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    {dateChip && <span className="text-[10px] font-semibold" style={{ color: PINK }}>{dateChip}</span>}
-                    {platforms.slice(0, 3).map((p: string) => (
-                      <span key={p} className="text-[9px] uppercase tracking-wide px-1.5 rounded-full"
-                        style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666' }}>{p === 'Instagram' ? 'IG' : p === 'TikTok' ? 'TT' : p}</span>
+            <div key={post.id} className="rounded-3xl overflow-hidden" style={{ border: `1px solid ${borderColor}` }}>
+              <p className="text-xs px-5 pt-4 uppercase tracking-widest" style={{ color: '#888' }}>Post {i + 1} · {post.campaign_title}</p>
+              <div style={{ backgroundColor: '#f8f8f8' }}>
+                <MediaCarousel assets={post.assets.map(a => ({ ...a, file_type: (a.file_type === 'video' ? 'video' : 'image') as 'image' | 'video' }))} mediaBg="#f8f8f8" />
+              </div>
+              <div className="p-5 space-y-3">
+                {platforms.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {platforms.map((p: string) => (
+                      <span key={p} className="text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide"
+                        style={{ backgroundColor: p === 'Instagram' ? `${PINK}15` : 'rgba(0,0,0,0.05)', color: p === 'Instagram' ? PINK : '#666', border: `1px solid ${p === 'Instagram' ? `${PINK}40` : 'rgba(0,0,0,0.1)'}` }}>
+                        {p === 'Instagram' ? 'IG' : p === 'TikTok' ? 'TT' : p}
+                      </span>
                     ))}
-                    <span className="text-[9px] uppercase px-1.5 rounded-full" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#999' }}>{post.status || 'pending'}</span>
                   </div>
-                  {post.caption && (
-                    <p className="text-[12px] leading-snug mt-1" style={{ color: '#333', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      {post.caption}
-                    </p>
+                )}
+                {post.scheduled_date && (
+                  <p className="text-xs font-medium" style={{ color: PINK }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                )}
+                {post.caption && (
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>
+                )}
+                <div className="text-xs rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666' }}>
+                  Post status: <strong style={{ color: '#000' }}>{post.status || 'pending'}</strong>
+                </div>
+                <textarea value={fb}
+                  onChange={e => setFeedback(f => ({ ...f, [post.id]: e.target.value }))}
+                  placeholder="Note for the designer (required for changes or rejection)"
+                  rows={2}
+                  className="w-full rounded-xl px-4 py-2.5 text-sm focus:outline-none"
+                  style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
+                <div className="flex gap-2 flex-wrap">
+                  <button onClick={() => act(post.id, 'approved')} disabled={busy}
+                    className="px-4 py-2 rounded-full text-sm font-semibold text-black transition-opacity"
+                    style={{ backgroundColor: PINK }}>Approve (override)</button>
+                  <button onClick={() => act(post.id, 'changes_requested')} disabled={busy}
+                    className="px-4 py-2 rounded-full text-sm font-medium"
+                    style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Request changes</button>
+                  <button onClick={() => act(post.id, 'rejected')} disabled={busy}
+                    className="px-4 py-2 rounded-full text-sm font-medium"
+                    style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
+                  {post.status && (
+                    <button onClick={() => act(post.id, null)} disabled={busy}
+                      className="text-xs px-3 py-2 rounded-full" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>Reset to pending</button>
                   )}
                 </div>
-                <div className="shrink-0 flex gap-1">
-                  <button onClick={() => act(post.id, 'approved')} disabled={busy}
-                    title="Approve" className="w-8 h-8 rounded-full text-sm font-bold text-black disabled:opacity-40"
-                    style={{ backgroundColor: PINK }}>✓</button>
-                  <button onClick={() => setExpanded(e => ({ ...e, [post.id]: !e[post.id] }))} disabled={busy}
-                    title="Changes / Reject" className="w-8 h-8 rounded-full text-sm disabled:opacity-40"
-                    style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>✎</button>
-                </div>
+                <p className="text-[11px]" style={{ color: '#888' }}>
+                  Your action writes straight to the post&apos;s status, independent of the client approval math.
+                </p>
               </div>
-              {isExpanded && (
-                <div className="px-2.5 pb-2.5 space-y-2" style={{ borderTop: '1px solid rgba(0,0,0,0.05)' }}>
-                  <textarea value={feedback[post.id] ?? ''}
-                    onChange={e => setFeedback(f => ({ ...f, [post.id]: e.target.value }))}
-                    placeholder="Note for the designer"
-                    rows={2}
-                    className="w-full rounded-lg px-3 py-2 text-xs focus:outline-none mt-2"
-                    style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
-                  <div className="flex gap-1.5">
-                    <button onClick={() => act(post.id, 'changes_requested')} disabled={busy}
-                      className="flex-1 py-1.5 rounded-full text-xs font-medium disabled:opacity-40"
-                      style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Request changes</button>
-                    <button onClick={() => act(post.id, 'rejected')} disabled={busy}
-                      className="flex-1 py-1.5 rounded-full text-xs font-medium disabled:opacity-40"
-                      style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
-                    {post.status && (
-                      <button onClick={() => act(post.id, null)} disabled={busy}
-                        className="px-3 py-1.5 rounded-full text-[11px]" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>
-                        Reset
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
           )
         })}
