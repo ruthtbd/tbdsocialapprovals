@@ -317,7 +317,7 @@ export default function EmpirePipelinePage() {
   const [editing, setEditing] = useState<Item | null>(null)
   const [dayDetail, setDayDetail] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
-  const [tab, setTab] = useState<'plan' | 'grid' | 'vibes'>('plan')
+  const [tab, setTab] = useState<'plan' | 'approvals' | 'grid' | 'vibes'>('plan')
   const [references, setReferences] = useState<{ id: string; label: string; url: string; category: string | null; notes: string | null; position: number }[]>([])
   const [newRef, setNewRef] = useState<{ label: string; url: string; category: string; notes: string }>({ label: '', url: '', category: 'style', notes: '' })
   const [viewers, setViewers] = useState<{ id: string; email: string }[]>([])
@@ -685,15 +685,16 @@ export default function EmpirePipelinePage() {
           </form>
         </div>
 
-        {/* Tab switcher: Plan | Grid | References */}
-        <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
+        {/* Tab switcher: Plan | Approvals | Grid | References */}
+        <div className="flex gap-1 mb-5 border-b overflow-x-auto" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
+            { id: 'approvals' as const, label: '✅ Approvals' },
             { id: 'grid' as const, label: '▦ Feed grid' },
             { id: 'vibes' as const, label: '🎨 References', count: references.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
+              className="px-4 py-2 text-sm font-medium -mb-px border-b-2 whitespace-nowrap"
               style={tab === t.id
                 ? { borderColor: PINK, color: '#000' }
                 : { borderColor: 'transparent', color: '#888' }}>
@@ -702,7 +703,13 @@ export default function EmpirePipelinePage() {
           ))}
         </div>
 
-        {tab === 'vibes' ? (
+        {tab === 'approvals' ? (
+          <AdminApprovalsPanel campaignPosts={campaignPosts} onStatusChange={(id, status, feedback) => {
+            setCampaignPosts(p => p.map(x => x.id === id ? { ...x, status } : x))
+            // best-effort — if the parent list wants richer updates, we could refetch here
+            void feedback
+          }} />
+        ) : tab === 'vibes' ? (
           <VibesEditor refs={references} newRef={newRef} setNewRef={setNewRef} onAdd={addReference} onDelete={deleteReference} />
         ) : tab === 'grid' ? (
           <FeedGrid items={items} campaignPosts={campaignPosts} />
@@ -831,8 +838,11 @@ export default function EmpirePipelinePage() {
 
             {/* Below-calendar: list of items in the viewed month */}
             <h3 className="text-xs uppercase tracking-widest mt-6 mb-2" style={{ color: '#888' }}>This month</h3>
-            <MonthItems items={visible.filter(i => i.date && i.date.startsWith(`${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}`))}
-              onOpen={setEditing} />
+            <MonthItems
+              items={visible.filter(i => i.date && i.date.startsWith(`${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}`))}
+              campaignPosts={campaignPosts.filter(p => p.scheduled_date && p.scheduled_date.startsWith(`${cursor.y}-${String(cursor.m + 1).padStart(2, '0')}`))}
+              onOpen={setEditing}
+              onOpenPost={setEditingPost} />
             {visible.filter(i => !i.date).length > 0 && (
               <>
                 <h3 className="text-xs uppercase tracking-widest mt-6 mb-2" style={{ color: '#888' }}>No date yet</h3>
@@ -992,28 +1002,62 @@ function DayDetailSheet({ dateKey, items, campaignPosts, onPickItem, onPickPost,
   )
 }
 
-function MonthItems({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void }) {
-  const sorted = [...items].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'))
+type MonthRow =
+  | { kind: 'item'; date: string | null; item: Item }
+  | { kind: 'post'; date: string | null; post: CampaignPost }
+
+function MonthItems({ items, campaignPosts = [], onOpen, onOpenPost }: {
+  items: Item[]
+  campaignPosts?: CampaignPost[]
+  onOpen: (i: Item) => void
+  onOpenPost?: (p: CampaignPost) => void
+}) {
+  const rows: MonthRow[] = [
+    ...items.map(it => ({ kind: 'item' as const, date: it.date, item: it })),
+    ...campaignPosts.map(p => ({ kind: 'post' as const, date: p.scheduled_date, post: p })),
+  ].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'))
   return (
     <div className="space-y-2">
-      {sorted.map(it => {
-        const cfg = STATUS[it.status]
+      {rows.map(row => {
+        if (row.kind === 'item') {
+          const it = row.item
+          const cfg = STATUS[it.status]
+          return (
+            <button key={`i-${it.id}`} onClick={() => onOpen(it)}
+              className="w-full rounded-xl p-3 flex items-start gap-3 text-left transition-colors"
+              style={{ backgroundColor: '#fff', border: `1px solid ${cfg.border}` }}>
+              <span className="shrink-0 w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: cfg.dot }} />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium truncate" style={{ color: '#000' }}>{it.title}</p>
+                <p className="text-xs mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5" style={{ color: '#666' }}>
+                  {it.owner && it.owner !== 'Unassigned' && <span>👤 {it.owner}</span>}
+                  {it.date && <span>📅 {formatShort(it.date)}</span>}
+                  {it.buildDeadline && <span>🛠 {formatShort(it.buildDeadline)}</span>}
+                  {it.platform.length > 0 && <span>{it.platform.join(' · ')}</span>}
+                </p>
+              </div>
+              <span className="shrink-0 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full" style={{ backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}` }}>
+                {cfg.label}
+              </span>
+            </button>
+          )
+        }
+        const p = row.post
         return (
-          <button key={it.id} onClick={() => onOpen(it)}
+          <button key={`p-${p.id}`} onClick={() => onOpenPost?.(p)}
             className="w-full rounded-xl p-3 flex items-start gap-3 text-left transition-colors"
-            style={{ backgroundColor: '#fff', border: `1px solid ${cfg.border}` }}>
-            <span className="shrink-0 w-2.5 h-2.5 rounded-full mt-1.5" style={{ backgroundColor: cfg.dot }} />
+            style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px dashed rgba(0,0,0,0.15)' }}>
+            <span className="shrink-0 text-base mt-0.5">📎</span>
             <div className="flex-1 min-w-0">
-              <p className="text-sm font-medium truncate" style={{ color: '#000' }}>{it.title}</p>
+              <p className="text-sm italic truncate" style={{ color: '#333' }}>{p.caption || 'Untitled'}</p>
               <p className="text-xs mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5" style={{ color: '#666' }}>
-                {it.owner && it.owner !== 'Unassigned' && <span>👤 {it.owner}</span>}
-                {it.date && <span>📅 {formatShort(it.date)}</span>}
-                {it.buildDeadline && <span>🛠 {formatShort(it.buildDeadline)}</span>}
-                {it.platform.length > 0 && <span>{it.platform.join(' · ')}</span>}
+                {p.scheduled_date && <span>📅 {formatShort(p.scheduled_date)}</span>}
+                <span>{p.campaign_title}</span>
               </p>
             </div>
-            <span className="shrink-0 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full" style={{ backgroundColor: cfg.bg, color: cfg.text, border: `1px solid ${cfg.border}` }}>
-              {cfg.label}
+            <span className="shrink-0 text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full"
+              style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666', border: '1px solid rgba(0,0,0,0.1)' }}>
+              {p.status || 'pending'}
             </span>
           </button>
         )
@@ -1470,6 +1514,117 @@ function FeedGrid({ items: _items, campaignPosts }: { items: Item[]; campaignPos
       <p className="text-[11px] mt-3" style={{ color: '#aaa' }}>
         {tiles.length} approved Instagram post{tiles.length === 1 ? '' : 's'}
       </p>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Admin Approvals panel — admin override mode for the pipeline's linked posts.
+// Admin actions write directly to posts.status (same pattern as the admin branch
+// of /review/campaign/[id]) and leave the client-reviewer math untouched.
+// ---------------------------------------------------------------------------
+function AdminApprovalsPanel({ campaignPosts, onStatusChange }: {
+  campaignPosts: CampaignPost[]
+  onStatusChange: (postId: string, status: string | null, feedback: string | null) => void
+}) {
+  const [feedback, setFeedback] = useState<Record<string, string>>({})
+  const [submitting, setSubmitting] = useState<Record<string, boolean>>({})
+
+  const sorted = [...campaignPosts].sort((a, b) => (a.scheduled_date || '9999').localeCompare(b.scheduled_date || '9999'))
+  if (sorted.length === 0) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No linked campaign posts yet.</p>
+
+  async function act(postId: string, status: string | null) {
+    const fb = (feedback[postId] || '').trim()
+    if ((status === 'changes_requested' || status === 'rejected') && !fb) {
+      alert('Please write a note explaining the change.')
+      return
+    }
+    setSubmitting(s => ({ ...s, [postId]: true }))
+    const { error } = await supabase.from('posts').update({ status, feedback: fb || null }).eq('id', postId)
+    setSubmitting(s => ({ ...s, [postId]: false }))
+    if (error) { alert('Save failed: ' + error.message); return }
+    onStatusChange(postId, status, fb || null)
+    fetch('/api/notify-approval', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ postId, status, reviewerName: 'admin override', feedback: fb || null }),
+    }).catch(() => {})
+  }
+
+  return (
+    <div>
+      <div className="mb-4 rounded-2xl p-3 text-xs" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: PINK }}>
+        👁 Admin view — actions here write directly to the post&apos;s status, independent of the client approval math.
+      </div>
+      <div className="space-y-4">
+        {sorted.map(post => {
+          const asset = post.assets[0]
+          const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
+          const platforms = (() => { try { return JSON.parse(post.platform || '[]') as string[] } catch { return [] } })()
+          const isApproved = post.status === 'approved'
+          const isChanges = post.status === 'changes_requested'
+          const isRejected = post.status === 'rejected'
+          const borderColor = isApproved ? `${PINK}60` : (isChanges || isRejected) ? '#ff6b6b60' : 'rgba(0,0,0,0.1)'
+          const busy = submitting[post.id]
+          return (
+            <div key={post.id} className="rounded-2xl overflow-hidden" style={{ border: `1px solid ${borderColor}`, backgroundColor: '#fff' }}>
+              {thumb && (
+                <div className="relative w-full" style={{ backgroundColor: '#f2f2f2', aspectRatio: '1 / 1' }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                  {post.assets.length > 1 && (
+                    <div className="absolute top-2 right-2 text-white text-xs font-semibold drop-shadow">⧉ {post.assets.length}</div>
+                  )}
+                  {asset?.file_type === 'video' && (
+                    <div className="absolute top-2 left-2 text-white text-sm drop-shadow">▶</div>
+                  )}
+                </div>
+              )}
+              <div className="p-4 space-y-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {platforms.map((p: string) => (
+                    <span key={p} className="text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide"
+                      style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666', border: '1px solid rgba(0,0,0,0.1)' }}>{p}</span>
+                  ))}
+                  {post.scheduled_date && (
+                    <span className="text-[11px] font-medium" style={{ color: PINK }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span>
+                  )}
+                  <span className="text-[10px] uppercase tracking-wide px-2 py-0.5 rounded-full"
+                    style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666' }}>
+                    {post.campaign_title}
+                  </span>
+                </div>
+                {post.caption && <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>}
+                <div className="text-xs rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666' }}>
+                  Current status: <strong style={{ color: '#000' }}>{post.status || 'pending'}</strong>
+                </div>
+                <textarea value={feedback[post.id] ?? ''}
+                  onChange={e => setFeedback(f => ({ ...f, [post.id]: e.target.value }))}
+                  placeholder="Note for the designer (required for changes or rejection)"
+                  rows={2}
+                  className="w-full rounded-xl px-4 py-2.5 text-sm focus:outline-none"
+                  style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
+                <div className="grid grid-cols-3 gap-2">
+                  <button onClick={() => act(post.id, 'approved')} disabled={busy}
+                    className="py-3 rounded-full text-sm font-semibold text-black disabled:opacity-40"
+                    style={{ backgroundColor: PINK }}>✓ Approve</button>
+                  <button onClick={() => act(post.id, 'changes_requested')} disabled={busy}
+                    className="py-3 rounded-full text-sm font-medium disabled:opacity-40"
+                    style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Changes</button>
+                  <button onClick={() => act(post.id, 'rejected')} disabled={busy}
+                    className="py-3 rounded-full text-sm font-medium disabled:opacity-40"
+                    style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
+                </div>
+                {post.status && (
+                  <button onClick={() => act(post.id, null)} disabled={busy}
+                    className="text-xs px-3 py-1.5 rounded-full" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>
+                    Reset to pending
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
