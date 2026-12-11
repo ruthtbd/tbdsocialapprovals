@@ -1432,7 +1432,13 @@ function CampaignPostEditModal({ post, onSave, onClose }: {
 function FeedGrid({ items: _items, campaignPosts }: { items: Item[]; campaignPosts: CampaignPost[] }) {
   // Instagram feed preview — approved IG posts only, newest first.
   const tiles = campaignPosts
-    .filter(p => p.scheduled_date && p.status === 'approved' && (p.platform || '').toLowerCase().includes('instagram'))
+    .filter(p => {
+      if (!p.scheduled_date || p.status !== 'approved') return false
+      try {
+        const arr = JSON.parse(p.platform || '[]') as string[]
+        return arr.includes('Instagram')
+      } catch { return false }
+    })
     .sort((a, b) => (b.scheduled_date || '').localeCompare(a.scheduled_date || ''))
 
   if (tiles.length === 0) {

@@ -5,7 +5,7 @@
 // pipeline's viewer list. Reads come direct from Supabase — RLS enforces access.
 
 import { use, useEffect, useMemo, useState } from 'react'
-import { supabase } from '@/lib/supabase'
+import { supabase, parsePlatforms, fetchPostsWithAssets, type PostWithAssets, type PostStatus } from '@/lib/supabase'
 
 type Status = 'brief' | 'progress' | 'approval' | 'done'
 type Item = {
@@ -56,7 +56,7 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
   const [references, setReferences] = useState<Reference[]>([])
   const [campaignPosts, setCampaignPosts] = useState<CampaignPost[]>([])
   const [error, setError] = useState<string | null>(null)
-  const [tab, setTab] = useState<'plan' | 'grid' | 'vibes'>('plan')
+  const [tab, setTab] = useState<'plan' | 'grid' | 'approvals' | 'vibes'>('plan')
   const [view, setView] = useState<'cal' | 'list'>('cal')
   const [cursor, setCursor] = useState(() => { const d = new Date(); return { y: d.getFullYear(), m: d.getMonth() } })
   const [dayDetail, setDayDetail] = useState<string | null>(null)
@@ -241,14 +241,15 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
           </div>
         </div>
 
-        <div className="flex gap-1 mb-5 border-b" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
+        <div className="flex gap-1 mb-5 border-b overflow-x-auto" style={{ borderColor: 'rgba(0,0,0,0.08)' }}>
           {([
             { id: 'plan' as const, label: '📅 Plan' },
+            { id: 'approvals' as const, label: '✅ Approvals' },
             { id: 'grid' as const, label: '▦ Feed grid' },
             { id: 'vibes' as const, label: '🎨 References', count: references.length },
           ]).map(t => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className="px-4 py-2 text-sm font-medium -mb-px border-b-2"
+              className="px-4 py-2 text-sm font-medium -mb-px border-b-2 whitespace-nowrap"
               style={tab === t.id
                 ? { borderColor: accent, color: '#000' }
                 : { borderColor: 'transparent', color: '#888' }}>
@@ -257,7 +258,9 @@ export default function PipelinePage({ params }: { params: Promise<{ slug: strin
           ))}
         </div>
 
-        {tab === 'vibes' ? (
+        {tab === 'approvals' ? (
+          <ApprovalsPanel slug={slug} userEmail={userEmail!} accent={accent} />
+        ) : tab === 'vibes' ? (
           <VibesPanel references={references} accent={accent} />
         ) : tab === 'grid' ? (
           <FeedGrid items={items} campaignPosts={campaignPosts} accent={accent} />
@@ -443,7 +446,15 @@ function ItemList({ items, onOpen }: { items: Item[]; onOpen: (i: Item) => void 
 function FeedGrid({ items: _items, campaignPosts, accent: _accent }: { items: Item[]; campaignPosts: CampaignPost[]; accent: string }) {
   // Instagram feed preview — approved IG posts only, newest first.
   const tiles = campaignPosts
-    .filter(p => p.scheduled_date && p.status === 'approved' && (p.platform || '').toLowerCase().includes('instagram'))
+    .filter(p => {
+      if (!p.scheduled_date || p.status !== 'approved') return false
+      // Match feed Instagram only; exclude "Instagram Stories" (and anything else that
+      // happens to contain the word "instagram"). Platforms are stored as a JSON array string.
+      try {
+        const arr = JSON.parse(p.platform || '[]') as string[]
+        return arr.includes('Instagram')
+      } catch { return false }
+    })
     .sort((a, b) => (b.scheduled_date || '').localeCompare(a.scheduled_date || ''))
 
   if (tiles.length === 0) {
@@ -578,6 +589,191 @@ function DetailSheet({ item, accent, onClose }: { item: Item; accent: string; on
             {item.notes}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Approvals tab — mobile-first inline approval UI for the linked campaign(s).
+// Works for any viewer who is ALSO listed as a reviewer on the linked campaign.
+// Non-reviewers see a friendly "view-only" state instead of buttons.
+// ---------------------------------------------------------------------------
+
+const PIPELINE_CLIENT_NAME_MAP: Record<string, string> = { empire: 'Empire Of The Sun' }
+
+type ApprovalPostUI = PostWithAssets & {
+  campaign_title: string
+  myStatus: PostStatus | null
+  myReviewerId: string | null
+  feedbackDraft: string
+  showFeedback: boolean
+  submitting: boolean
+}
+
+function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: string; accent: string }) {
+  const [loading, setLoading] = useState(true)
+  const [posts, setPosts] = useState<ApprovalPostUI[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true)
+      const clientName = PIPELINE_CLIENT_NAME_MAP[slug]
+      if (!clientName) { setError('No approvals configured for this pipeline.'); setLoading(false); return }
+
+      const { data: camps } = await supabase.from('campaigns')
+        .select('id, title').is('deleted_at', null).eq('client_name', clientName)
+      if (!camps?.length) { setPosts([]); setLoading(false); return }
+
+      const { data: myReviewerRows } = await supabase.from('reviewers')
+        .select('id, campaign_id').in('campaign_id', camps.map(c => c.id)).ilike('email', userEmail)
+      const myReviewerByCampaign = new Map((myReviewerRows || []).map(r => [r.campaign_id, r.id]))
+
+      const all: ApprovalPostUI[] = []
+      for (const c of camps) {
+        const withAssets = await fetchPostsWithAssets(c.id)
+        const myRevId = myReviewerByCampaign.get(c.id) ?? null
+        const reviews = myRevId
+          ? (await supabase.from('post_reviews').select('post_id, status, feedback').eq('reviewer_id', myRevId)).data || []
+          : []
+        const revMap = new Map(reviews.map(r => [r.post_id as string, r]))
+        for (const p of withAssets) {
+          const r = revMap.get(p.id) as { status: PostStatus | null; feedback: string | null } | undefined
+          all.push({
+            ...p, campaign_title: c.title, myReviewerId: myRevId,
+            myStatus: r?.status ?? null, feedbackDraft: r?.feedback ?? '',
+            showFeedback: false, submitting: false,
+          })
+        }
+      }
+      all.sort((a, b) => {
+        if (!a.scheduled_date && !b.scheduled_date) return 0
+        if (!a.scheduled_date) return 1
+        if (!b.scheduled_date) return -1
+        return a.scheduled_date.localeCompare(b.scheduled_date)
+      })
+      setPosts(all); setLoading(false)
+    })()
+  }, [slug, userEmail])
+
+  async function act(postId: string, status: PostStatus | null) {
+    const post = posts.find(p => p.id === postId)
+    if (!post || !post.myReviewerId) return
+    if ((status === 'changes_requested' || status === 'rejected') && !post.feedbackDraft.trim()) {
+      setPosts(p => p.map(x => x.id === postId ? { ...x, showFeedback: true } : x))
+      return
+    }
+    setPosts(p => p.map(x => x.id === postId ? { ...x, submitting: true } : x))
+    const { error: upErr } = await supabase.from('post_reviews').upsert({
+      post_id: postId, reviewer_id: post.myReviewerId, status,
+      feedback: post.feedbackDraft.trim() || null, updated_at: new Date().toISOString(),
+    }, { onConflict: 'post_id,reviewer_id' })
+    if (upErr) { alert('Save failed: ' + upErr.message); setPosts(p => p.map(x => x.id === postId ? { ...x, submitting: false } : x)); return }
+    if (status) {
+      fetch('/api/notify-approval', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ postId, status, reviewerName: userEmail, feedback: post.feedbackDraft.trim() || null }),
+      }).catch(() => {})
+    }
+    setPosts(p => p.map(x => x.id === postId ? { ...x, myStatus: status, submitting: false, showFeedback: false } : x))
+  }
+
+  if (loading) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>Loading approvals…</p>
+  if (error) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>{error}</p>
+  if (posts.length === 0) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No posts in the linked campaigns yet.</p>
+
+  const outstanding = posts.filter(p => p.myReviewerId && p.myStatus !== 'approved').length
+  const isReviewerOnAny = posts.some(p => p.myReviewerId)
+
+  return (
+    <div>
+      {isReviewerOnAny ? (
+        <div className="mb-4 rounded-2xl p-3 text-xs" style={{ backgroundColor: `${accent}15`, border: `1px solid ${accent}40`, color: accent }}>
+          <strong>{outstanding}</strong> of {posts.length} post{posts.length === 1 ? '' : 's'} still need your approval.
+        </div>
+      ) : (
+        <div className="mb-4 rounded-2xl p-3 text-xs" style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#666' }}>
+          👁 View-only — you&apos;re not listed as an approver on these campaigns.
+        </div>
+      )}
+      <div className="space-y-4">
+        {posts.map(post => {
+          const platforms = parsePlatforms(post.platform)
+          const asset = post.assets[0]
+          const thumb = asset?.file_type === 'video' ? asset.thumbnail_url : asset?.file_url
+          const isApproved = post.myStatus === 'approved'
+          const isChanges = post.myStatus === 'changes_requested'
+          const isRejected = post.myStatus === 'rejected'
+          const borderColor = isApproved ? `${accent}60` : (isChanges || isRejected) ? '#ff6b6b60' : 'rgba(0,0,0,0.1)'
+          return (
+            <div key={post.id} className="rounded-2xl overflow-hidden" style={{ border: `1px solid ${borderColor}`, backgroundColor: '#fff' }}>
+              {thumb && (
+                <div className="relative w-full" style={{ backgroundColor: '#f2f2f2', aspectRatio: '1 / 1' }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+                  {post.assets.length > 1 && (
+                    <div className="absolute top-2 right-2 text-white text-xs font-semibold drop-shadow">⧉ {post.assets.length}</div>
+                  )}
+                  {asset?.file_type === 'video' && (
+                    <div className="absolute top-2 left-2 text-white text-sm drop-shadow">▶</div>
+                  )}
+                </div>
+              )}
+              <div className="p-4 space-y-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {platforms.map(p => (
+                    <span key={p} className="text-[10px] font-semibold px-2 py-0.5 rounded-full uppercase tracking-wide"
+                      style={{ backgroundColor: 'rgba(0,0,0,0.05)', color: '#666', border: '1px solid rgba(0,0,0,0.1)' }}>{p}</span>
+                  ))}
+                  {post.scheduled_date && (
+                    <span className="text-[11px] font-medium" style={{ color: accent }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}</span>
+                  )}
+                </div>
+                {post.caption && <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>}
+
+                {!post.myReviewerId ? (
+                  <div className="text-xs rounded-xl px-3 py-2" style={{ backgroundColor: 'rgba(0,0,0,0.04)', color: '#666' }}>
+                    Status: <strong style={{ color: '#000' }}>{post.status || 'pending'}</strong>
+                  </div>
+                ) : isApproved ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-sm font-medium py-2 px-4 rounded-full" style={{ backgroundColor: `${accent}20`, color: accent }}>✓ You approved</div>
+                    <button onClick={() => act(post.id, null)} disabled={post.submitting}
+                      className="text-xs px-3 py-1.5 rounded-full" style={{ border: '1px solid rgba(0,0,0,0.1)', color: '#888' }}>Undo</button>
+                  </div>
+                ) : (
+                  <>
+                    {post.showFeedback && (
+                      <textarea value={post.feedbackDraft}
+                        onChange={e => setPosts(p => p.map(x => x.id === post.id ? { ...x, feedbackDraft: e.target.value } : x))}
+                        placeholder="Add a note so we know what to change"
+                        rows={3}
+                        className="w-full rounded-xl px-4 py-2.5 text-sm focus:outline-none"
+                        style={{ backgroundColor: 'rgba(0,0,0,0.03)', border: '1px solid rgba(0,0,0,0.1)' }} />
+                    )}
+                    <div className="grid grid-cols-3 gap-2">
+                      <button onClick={() => act(post.id, 'approved')} disabled={post.submitting}
+                        className="py-3 rounded-full text-sm font-semibold text-black disabled:opacity-40"
+                        style={{ backgroundColor: accent }}>✓ Approve</button>
+                      <button onClick={() => act(post.id, 'changes_requested')} disabled={post.submitting}
+                        className="py-3 rounded-full text-sm font-medium disabled:opacity-40"
+                        style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Changes</button>
+                      <button onClick={() => act(post.id, 'rejected')} disabled={post.submitting}
+                        className="py-3 rounded-full text-sm font-medium disabled:opacity-40"
+                        style={{ border: '1px solid #ff6b6b40', color: '#ff6b6b' }}>Reject</button>
+                    </div>
+                    {(isChanges || isRejected) && (
+                      <p className="text-[11px] text-center" style={{ color: '#888' }}>
+                        You requested {isRejected ? 'rejection' : 'changes'}.{post.feedbackDraft ? ` "${post.feedbackDraft.slice(0, 80)}${post.feedbackDraft.length > 80 ? '…' : ''}"` : ''}
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
