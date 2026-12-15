@@ -21,6 +21,7 @@ type CampaignPost = {
   id: string
   caption: string | null
   scheduled_date: string | null
+  scheduled_time: string | null   // 'HH:MM' local time
   status: string | null
   platform: string | null
   campaign_id: string
@@ -395,7 +396,7 @@ export default function EmpirePipelinePage() {
       const { data: camps } = await supabase.from('campaigns').select('id, title').is('deleted_at', null).eq('client_name', 'Empire Of The Sun')
       if (!camps?.length) return
       const { data: posts } = await supabase.from('posts')
-        .select('id, caption, scheduled_date, status, platform, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position)')
+        .select('id, caption, scheduled_date, scheduled_time, status, platform, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position)')
         .in('campaign_id', camps.map(c => c.id))
         .is('deleted_at', null)
         .eq('status', 'approved')
@@ -405,7 +406,9 @@ export default function EmpirePipelinePage() {
         const assets = [...rawAssets].sort((a, b) => a.position - b.position)
           .map(a => ({ id: a.id, file_url: a.file_url, thumbnail_url: a.thumbnail_url, file_type: a.file_type }))
         return {
-          id: p.id, caption: p.caption, scheduled_date: p.scheduled_date, status: p.status,
+          id: p.id, caption: p.caption, scheduled_date: p.scheduled_date,
+          scheduled_time: p.scheduled_time,
+          status: p.status,
           platform: p.platform,
           campaign_id: p.campaign_id,
           campaign_title: titleMap.get(p.campaign_id) || 'Campaign',
@@ -505,7 +508,10 @@ export default function EmpirePipelinePage() {
     const { error } = await supabase.from('posts').update({
       caption: updated.caption,
       scheduled_date: updated.scheduled_date,
+      scheduled_time: updated.scheduled_time,
       status: updated.status,
+      // If date/time changed we want a fresh reminder to fire, not the already-sent one.
+      reminder_sent_at: null,
     }).eq('id', updated.id)
     if (error) { alert('Save failed: ' + error.message); return }
     setCampaignPosts(p => p.map(x => x.id === updated.id ? updated : x))
@@ -1435,12 +1441,21 @@ function CampaignPostEditModal({ post, onSave, onClose }: {
             rows={4} className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
             style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
         </label>
-        <label className="block">
-          <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Scheduled date</span>
-          <input type="date" value={draft.scheduled_date || ''} onChange={e => setDraft({ ...draft, scheduled_date: e.target.value || null })}
-            className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
-            style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
-        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block">
+            <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Scheduled date</span>
+            <input type="date" value={draft.scheduled_date || ''} onChange={e => setDraft({ ...draft, scheduled_date: e.target.value || null })}
+              className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
+              style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
+          </label>
+          <label className="block">
+            <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Time</span>
+            <input type="time" value={draft.scheduled_time || ''} onChange={e => setDraft({ ...draft, scheduled_time: e.target.value || null })}
+              className="w-full mt-1 rounded-xl px-3 py-2 text-sm focus:outline-none"
+              style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
+          </label>
+        </div>
+        <p className="text-[10px]" style={{ color: '#888' }}>Set a time to get a reminder email at that exact minute on the day it goes out.</p>
         <label className="block">
           <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Status</span>
           <select value={draft.status || ''} onChange={e => setDraft({ ...draft, status: e.target.value || null })}
@@ -1583,7 +1598,7 @@ function AdminApprovalsPanel({ campaignPosts, onStatusChange }: {
                   </div>
                 )}
                 {post.scheduled_date && (
-                  <p className="text-xs font-medium" style={{ color: PINK }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                  <p className="text-xs font-medium" style={{ color: PINK }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}{post.scheduled_time ? ` · ${post.scheduled_time}` : ''}</p>
                 )}
                 {post.caption && (
                   <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>

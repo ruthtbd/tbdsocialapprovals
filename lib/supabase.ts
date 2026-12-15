@@ -42,6 +42,7 @@ export type Post = {
   caption: string | null
   platform: string | null
   scheduled_date: string | null
+  scheduled_time: string | null   // 'HH:MM' local Sydney time
   position: number
   status: PostStatus | null
   feedback: string | null

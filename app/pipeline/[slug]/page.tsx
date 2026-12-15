@@ -25,6 +25,7 @@ type CampaignPost = {
   id: string
   caption: string | null
   scheduled_date: string | null
+  scheduled_time: string | null
   status: string | null
   platform: string | null
   campaign_title: string
@@ -711,7 +712,7 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
                   </div>
                 )}
                 {post.scheduled_date && (
-                  <p className="text-xs font-medium" style={{ color: accent }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}</p>
+                  <p className="text-xs font-medium" style={{ color: accent }}>📅 {new Date(post.scheduled_date + 'T00:00:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' })}{post.scheduled_time ? ` · ${post.scheduled_time}` : ''}</p>
                 )}
                 {post.caption && (
                   <p className="text-sm leading-relaxed whitespace-pre-wrap">{post.caption}</p>
