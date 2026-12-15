@@ -66,21 +66,34 @@ export async function GET(req: Request) {
     return at.localeCompare(bt)
   })
 
+  type Asset = { id: string; file_url: string; thumbnail_url: string | null; file_type: string; position: number }
   const postBlocks = posts.map(p => {
     const campaign = Array.isArray(p.campaigns) ? p.campaigns[0] : p.campaigns
-    const assets = (p.post_assets || []).sort((a: { position: number }, b: { position: number }) => a.position - b.position)
-    const first = assets[0] as { file_url: string; thumbnail_url: string | null; file_type: string } | undefined
-    const previewUrl = first?.file_type === 'video' ? first.thumbnail_url : first?.file_url
+    const assets = ((p.post_assets || []) as Asset[]).sort((a, b) => a.position - b.position)
     let platforms: string[] = []
     try { platforms = JSON.parse(p.platform || '[]') } catch {}
     const caption = (p.caption || '').trim()
     const captionHtml = caption ? escapeHtml(caption).replace(/\n/g, '<br/>') : '<em style="color:#888">No caption</em>'
     const timeLabel = p.scheduled_time ? escapeHtml(p.scheduled_time as string) : 'Time TBC'
+
+    const assetBlocks = assets.map((a, i) => {
+      const isVideo = a.file_type === 'video'
+      const preview = isVideo ? (a.thumbnail_url || '') : a.file_url
+      const label = isVideo ? '🎬 Video' : `🖼 Image`
+      return `<div style="margin:0 0 12px">
+        ${preview ? `<img src="${preview}" alt="" style="width:100%;border-radius:8px;display:block" />` : ''}
+        <p style="margin:6px 0 0;font-size:12px;color:#555">
+          <strong>${label} ${i + 1} of ${assets.length}</strong> ·
+          <a href="${a.file_url}" download style="color:#f6a7d7;font-weight:600;text-decoration:none">⬇ Download${isVideo ? ' video' : ''}</a>
+        </p>
+      </div>`
+    }).join('')
+
     return `<div style="border:1px solid #eee;border-radius:12px;padding:16px;margin:0 0 16px">
       <p style="color:#f6a7d7;font-weight:600;margin:0 0 4px">⏰ ${timeLabel}</p>
       <h3 style="margin:0 0 4px;font-size:16px">${escapeHtml(campaign?.title || 'Post')}</h3>
       <p style="color:#888;margin:0 0 12px;font-size:12px">${escapeHtml(campaign?.client_name || '')}${platforms.length ? ' · ' + platforms.map(escapeHtml).join(', ') : ''}</p>
-      ${previewUrl ? `<img src="${previewUrl}" alt="" style="width:100%;border-radius:8px;display:block;margin:0 0 12px" />` : ''}
+      ${assetBlocks}
       <div style="background:#fafafa;border-radius:8px;padding:12px;font-size:13px;line-height:1.5">${captionHtml}</div>
     </div>`
   }).join('')
