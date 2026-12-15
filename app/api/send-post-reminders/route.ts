@@ -2,12 +2,12 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { Resend } from 'resend'
 
-// Called by Vercel Cron every 15 minutes.
-// Finds posts whose scheduled date/time (Sydney local) has arrived and that haven't had a
-// reminder email sent yet, then emails Ruth a reminder-with-content for each one.
+// Called daily by Vercel Cron (Hobby plan — once a day is all we get).
+// Builds a single "today's posts" digest email for Ruth covering every approved post
+// scheduled to go out that day, then marks reminder_sent_at so manual re-runs don't dupe.
 //
-// Schedule:        */15 * * * *  (see vercel.json)
-// Auth:            requires header `Authorization: Bearer ${CRON_SECRET}` — Vercel Cron sends
+// Schedule:        0 21 * * *   (21:00 UTC ≈ 8am AEDT / 7am AEST) — see vercel.json
+// Auth:            requires header `Authorization: Bearer ${CRON_SECRET}` — Vercel Cron adds
 //                  this automatically when CRON_SECRET is set.
 // Env required:    SUPABASE_SERVICE_ROLE_KEY, RESEND_API_KEY, NOTIFICATION_EMAIL, CRON_SECRET
 
@@ -16,19 +16,18 @@ export const dynamic = 'force-dynamic'
 const TZ = 'Australia/Sydney'
 const FROM_EMAIL = process.env.RESEND_FROM_EMAIL || 'The Break Digital <no-reply@thebreakdigital.com>'
 
-function sydneyParts(now = new Date()) {
-  // Returns { date: 'YYYY-MM-DD', time: 'HH:MM' } in Sydney local time.
+function sydneyToday(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
   }).formatToParts(now).reduce<Record<string, string>>((acc, p) => { acc[p.type] = p.value; return acc }, {})
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` }
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+function escapeHtml(s: string) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
+function prettyDate(iso: string) {
+  return new Date(iso + 'T00:00:00').toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ })
 }
 
-function escapeHtml(s: string) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
-
 export async function GET(req: Request) {
-  // Vercel Cron attaches Authorization: Bearer ${CRON_SECRET}.
   const expected = process.env.CRON_SECRET
   if (expected) {
     const auth = req.headers.get('authorization')
@@ -44,53 +43,61 @@ export async function GET(req: Request) {
   const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, serviceKey)
   const resend = new Resend(RESEND_API_KEY)
 
-  const { date: today, time: nowTime } = sydneyParts()
+  const today = sydneyToday()
 
-  // Candidate posts: approved, going out today, reminder not yet sent, with a time set.
-  const { data: candidates, error } = await sb.from('posts')
+  const { data: posts, error } = await sb.from('posts')
     .select('id, caption, scheduled_date, scheduled_time, platform, campaign_id, post_assets(id, file_url, thumbnail_url, file_type, position), campaigns(title, client_name)')
     .eq('status', 'approved')
     .eq('scheduled_date', today)
-    .not('scheduled_time', 'is', null)
     .is('reminder_sent_at', null)
     .is('deleted_at', null)
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  const due = (candidates || []).filter(p => (p.scheduled_time as string) <= nowTime)
-  if (due.length === 0) return NextResponse.json({ ok: true, now: `${today} ${nowTime}`, due: 0 })
-
-  const sent: string[] = []
-  const failed: { id: string; error: string }[] = []
-
-  for (const p of due) {
-    const campaign = Array.isArray(p.campaigns) ? p.campaigns[0] : p.campaigns
-    const assets = (p.post_assets || []).sort((a: { position: number }, b: { position: number }) => a.position - b.position)
-    const firstAsset = assets[0] as { file_url: string; thumbnail_url: string | null; file_type: string } | undefined
-    const previewUrl = firstAsset?.file_type === 'video' ? firstAsset.thumbnail_url : firstAsset?.file_url
-
-    let platforms: string[] = []
-    try { platforms = JSON.parse(p.platform || '[]') } catch { /* ignore */ }
-
-    const caption = (p.caption || '').trim()
-    const captionHtml = caption ? escapeHtml(caption).replace(/\n/g, '<br/>') : '<em style="color:#888">No caption</em>'
-    const subject = `⏰ Going out now — ${campaign?.title || 'post'} · ${p.scheduled_time}`
-    const html = `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fff;color:#111;max-width:560px;margin:24px auto;padding:0 20px">
-      <p style="color:#f6a7d7;font-weight:600;margin:0 0 4px">⏰ Scheduled to go out · ${escapeHtml(p.scheduled_time as string)}</p>
-      <h2 style="margin:0 0 8px">${escapeHtml(campaign?.title || 'Post')}</h2>
-      <p style="color:#666;margin:0 0 16px">${escapeHtml(campaign?.client_name || '')}${platforms.length ? ' · ' + platforms.map(escapeHtml).join(', ') : ''}</p>
-      ${previewUrl ? `<img src="${previewUrl}" alt="" style="width:100%;border-radius:12px;display:block;margin:0 0 16px" />` : ''}
-      <div style="background:#f8f8f8;border-radius:12px;padding:16px;font-size:14px;line-height:1.5">${captionHtml}</div>
-      <p style="color:#888;font-size:12px;margin-top:16px">This reminder was sent automatically at the scheduled post time.</p>
-    </body></html>`
-
-    try {
-      await resend.emails.send({ from: FROM_EMAIL, to: NOTIFICATION_EMAIL, subject, html })
-      await sb.from('posts').update({ reminder_sent_at: new Date().toISOString() }).eq('id', p.id)
-      sent.push(p.id)
-    } catch (e) {
-      failed.push({ id: p.id, error: (e as Error).message })
-    }
+  if (!posts || posts.length === 0) {
+    return NextResponse.json({ ok: true, date: today, sent: 0, reason: 'nothing scheduled today' })
   }
 
-  return NextResponse.json({ ok: true, now: `${today} ${nowTime}`, sent: sent.length, failed, sentIds: sent })
+  // Sort by scheduled_time (nulls last)
+  posts.sort((a, b) => {
+    const at = a.scheduled_time as string | null, bt = b.scheduled_time as string | null
+    if (!at && !bt) return 0
+    if (!at) return 1
+    if (!bt) return -1
+    return at.localeCompare(bt)
+  })
+
+  const postBlocks = posts.map(p => {
+    const campaign = Array.isArray(p.campaigns) ? p.campaigns[0] : p.campaigns
+    const assets = (p.post_assets || []).sort((a: { position: number }, b: { position: number }) => a.position - b.position)
+    const first = assets[0] as { file_url: string; thumbnail_url: string | null; file_type: string } | undefined
+    const previewUrl = first?.file_type === 'video' ? first.thumbnail_url : first?.file_url
+    let platforms: string[] = []
+    try { platforms = JSON.parse(p.platform || '[]') } catch {}
+    const caption = (p.caption || '').trim()
+    const captionHtml = caption ? escapeHtml(caption).replace(/\n/g, '<br/>') : '<em style="color:#888">No caption</em>'
+    const timeLabel = p.scheduled_time ? escapeHtml(p.scheduled_time as string) : 'Time TBC'
+    return `<div style="border:1px solid #eee;border-radius:12px;padding:16px;margin:0 0 16px">
+      <p style="color:#f6a7d7;font-weight:600;margin:0 0 4px">⏰ ${timeLabel}</p>
+      <h3 style="margin:0 0 4px;font-size:16px">${escapeHtml(campaign?.title || 'Post')}</h3>
+      <p style="color:#888;margin:0 0 12px;font-size:12px">${escapeHtml(campaign?.client_name || '')}${platforms.length ? ' · ' + platforms.map(escapeHtml).join(', ') : ''}</p>
+      ${previewUrl ? `<img src="${previewUrl}" alt="" style="width:100%;border-radius:8px;display:block;margin:0 0 12px" />` : ''}
+      <div style="background:#fafafa;border-radius:8px;padding:12px;font-size:13px;line-height:1.5">${captionHtml}</div>
+    </div>`
+  }).join('')
+
+  const subject = `☀️ ${posts.length} post${posts.length === 1 ? '' : 's'} going out today — ${prettyDate(today)}`
+  const html = `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#fff;color:#111;max-width:640px;margin:24px auto;padding:0 20px">
+    <h2 style="margin:0 0 4px">Good morning ☀️</h2>
+    <p style="color:#666;margin:0 0 20px">${posts.length} approved post${posts.length === 1 ? '' : 's'} scheduled for ${escapeHtml(prettyDate(today))}.</p>
+    ${postBlocks}
+    <p style="color:#888;font-size:12px;margin-top:24px">Daily digest from The Break Digital. Approved posts without times appear at the bottom.</p>
+  </body></html>`
+
+  try {
+    await resend.emails.send({ from: FROM_EMAIL, to: NOTIFICATION_EMAIL, subject, html })
+    await sb.from('posts').update({ reminder_sent_at: new Date().toISOString() }).in('id', posts.map(p => p.id))
+    return NextResponse.json({ ok: true, date: today, sent: posts.length, ids: posts.map(p => p.id) })
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 })
+  }
 }

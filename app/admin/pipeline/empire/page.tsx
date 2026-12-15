@@ -1455,7 +1455,7 @@ function CampaignPostEditModal({ post, onSave, onClose }: {
               style={{ backgroundColor: 'rgba(0,0,0,0.04)', border: '1px solid rgba(0,0,0,0.1)', color: '#000' }} />
           </label>
         </div>
-        <p className="text-[10px]" style={{ color: '#888' }}>Set a time to get a reminder email at that exact minute on the day it goes out.</p>
+        <p className="text-[10px]" style={{ color: '#888' }}>Time appears in the daily morning digest email so you know when each post goes out.</p>
         <label className="block">
           <span className="text-[10px] uppercase tracking-widest" style={{ color: '#888' }}>Status</span>
           <select value={draft.status || ''} onChange={e => setDraft({ ...draft, status: e.target.value || null })}
