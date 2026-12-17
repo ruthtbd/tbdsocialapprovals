@@ -407,6 +407,15 @@ function EditModal({ state, campaignId, onSave, onClose }: {
   const totalAssets = assets.length
   const newAssetsCount = assets.filter(a => a.kind === 'new').length
 
+  // Will this save invalidate existing reviewer approvals? True when the reviewable content
+  // (caption/platforms/assets) changed — bare schedule or thumbnail-crop tweaks keep them.
+  const contentWillReset = !state.isNew && (
+    (caption || null) !== (state.caption || null) ||
+    JSON.stringify([...platforms].sort()) !== JSON.stringify([...state.platforms].sort()) ||
+    assets.some(a => a.kind === 'new') ||
+    state.existingAssets.map(a => a.id).join(',') !== assets.filter(a => a.kind === 'existing').map(a => a.data.id).join(',')
+  )
+
   async function handleSave() {
     setSaving(true)
 
@@ -430,13 +439,23 @@ function EditModal({ state, campaignId, onSave, onClose }: {
       }
       postId = newPost.id
     } else {
-      // UPDATE existing post — edits reset review state
+      // UPDATE existing post. Content edits (caption, platforms, assets) reset review state
+      // so reviewers re-approve what they actually voted on — but a bare schedule change
+      // leaves approvals untouched, since nothing a reviewer judged has changed.
+      const captionChanged = (caption || null) !== (state.caption || null)
+      const platformsChanged = JSON.stringify([...platforms].sort()) !== JSON.stringify([...state.platforms].sort())
+      const origAssetIdsInOrder = state.existingAssets.map(a => a.id).join(',')
+      const currentExistingIdsInOrder = assets.filter(a => a.kind === 'existing').map(a => a.data.id).join(',')
+      const assetsAddedOrRemovedOrReordered =
+        assets.some(a => a.kind === 'new') ||
+        origAssetIdsInOrder !== currentExistingIdsInOrder
+      const contentChanged = captionChanged || platformsChanged || assetsAddedOrRemovedOrReordered
+
       await supabase.from('posts').update({
         caption: caption || null,
         platform: platforms.length > 0 ? JSON.stringify(platforms) : null,
         scheduled_date: scheduledDate || null,
-        status: null,
-        feedback: null,
+        ...(contentChanged ? { status: null, feedback: null } : {}),
       }).eq('id', postId)
 
       const keptExistingIds = new Set(assets.filter(a => a.kind === 'existing').map(a => a.data.id))
@@ -714,7 +733,7 @@ function EditModal({ state, campaignId, onSave, onClose }: {
           <button onClick={() => { setUploadErrors([]); handleSave() }} disabled={saving || totalAssets === 0}
             className="flex-1 py-2.5 rounded-full text-sm font-semibold text-black transition-opacity hover:opacity-80 disabled:opacity-40"
             style={{ backgroundColor: PINK }}>
-            {saving ? 'Saving...' : uploadErrors.length > 0 ? 'Retry save' : state.isNew ? 'Add post' : 'Save & reset for review'}
+            {saving ? 'Saving...' : uploadErrors.length > 0 ? 'Retry save' : state.isNew ? 'Add post' : contentWillReset ? 'Save & reset for review' : 'Save'}
           </button>
         </div>
       </div>

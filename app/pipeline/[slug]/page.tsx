@@ -605,6 +605,7 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
   const [loading, setLoading] = useState(true)
   const [posts, setPosts] = useState<ApprovalPostUI[]>([])
   const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<{ kind: 'approved' | 'changes_requested' | 'rejected'; postIndex: number } | null>(null)
 
   useEffect(() => {
     (async () => {
@@ -667,6 +668,11 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
       }).catch(() => {})
     }
     setPosts(p => p.map(x => x.id === postId ? { ...x, myStatus: status, submitting: false, showFeedback: false } : x))
+    if (status) {
+      const postIndex = posts.findIndex(p => p.id === postId)
+      setToast({ kind: status, postIndex: postIndex >= 0 ? postIndex + 1 : 0 })
+      setTimeout(() => setToast(null), 3500)
+    }
   }
 
   if (loading) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>Loading approvals…</p>
@@ -676,8 +682,24 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
   const outstanding = posts.filter(p => p.myReviewerId && p.myStatus !== 'approved').length
   const isReviewerOnAny = posts.some(p => p.myReviewerId)
 
+  const toastCopy = toast && (
+    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved — we’ve emailed Ruth.`, bg: `${accent}15`, border: `${accent}80`, color: accent }
+    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — feedback sent to Ruth.`, bg: '#ff6b6b15', border: '#ff6b6b80', color: '#c13030' }
+    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected — we’ve emailed Ruth.`, bg: '#ff6b6b15', border: '#ff6b6b80', color: '#c13030' }
+  )
+
   return (
     <div>
+      {toastCopy && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 rounded-2xl px-4 py-3 shadow-lg flex items-start gap-3 max-w-[90vw]"
+          style={{ backgroundColor: '#fff', border: `2px solid ${toastCopy.border}`, minWidth: 280 }}>
+          <div className="text-lg font-bold" style={{ color: toastCopy.color }}>{toastCopy.icon}</div>
+          <div>
+            <p className="text-sm font-semibold" style={{ color: toastCopy.color }}>{toastCopy.title}</p>
+            <p className="text-xs" style={{ color: '#555' }}>{toastCopy.msg}</p>
+          </div>
+        </div>
+      )}
       {isReviewerOnAny ? (
         <div className="mb-4 rounded-2xl p-3 text-xs" style={{ backgroundColor: `${accent}15`, border: `1px solid ${accent}40`, color: accent }}>
           <strong>{outstanding}</strong> of {posts.length} post{posts.length === 1 ? '' : 's'} still need your approval.

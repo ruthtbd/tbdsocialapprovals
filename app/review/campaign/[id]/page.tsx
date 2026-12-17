@@ -48,6 +48,7 @@ export default function ReviewerCampaignPage() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [isViewer, setIsViewer] = useState(false)
   const [tab, setTab] = useState<'review' | 'grid'>('review')
+  const [toast, setToast] = useState<{ kind: 'approved' | 'changes_requested' | 'rejected'; postIndex: number } | null>(null)
 
   useEffect(() => {
     if (!id) return
@@ -130,6 +131,11 @@ export default function ReviewerCampaignPage() {
       feedback: isAdmin ? (feedback || null) : x.feedback,
       submitting: false,
     } : x))
+    if (status) {
+      const idx = posts.findIndex(p => p.id === postId)
+      setToast({ kind: status as 'approved' | 'changes_requested' | 'rejected', postIndex: idx >= 0 ? idx + 1 : 0 })
+      setTimeout(() => setToast(null), 3500)
+    }
   }
 
   if (loading) return <div className="min-h-screen p-10 text-sm" style={{ color: '#888' }}>Loading…</div>
@@ -141,8 +147,24 @@ export default function ReviewerCampaignPage() {
 
   const outstanding = posts.filter(p => p.myStatus === null || p.myStatus === 'changes_requested' || p.myStatus === 'rejected').length
 
+  const toastCopy = toast && (
+    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved — the team has been notified.`, border: `${PINK}80`, color: PINK }
+    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — your feedback was sent.`, border: '#ff6b6b80', color: '#c13030' }
+    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected — the team has been notified.`, border: '#ff6b6b80', color: '#c13030' }
+  )
+
   return (
     <div className="min-h-screen" style={{ backgroundColor: '#fff', color: '#000' }}>
+      {toastCopy && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 rounded-2xl px-4 py-3 shadow-lg flex items-start gap-3 max-w-[90vw]"
+          style={{ backgroundColor: '#fff', border: `2px solid ${toastCopy.border}`, minWidth: 280 }}>
+          <div className="text-lg font-bold" style={{ color: toastCopy.color }}>{toastCopy.icon}</div>
+          <div>
+            <p className="text-sm font-semibold" style={{ color: toastCopy.color }}>{toastCopy.title}</p>
+            <p className="text-xs" style={{ color: '#555' }}>{toastCopy.msg}</p>
+          </div>
+        </div>
+      )}
       <div className="max-w-xl mx-auto p-6 md:p-10">
         <div className="flex items-center justify-between mb-2">
           <Link href="/review" className="text-sm" style={{ color: '#888' }}>← All campaigns</Link>

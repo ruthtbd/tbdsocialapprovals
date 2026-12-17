@@ -1545,6 +1545,7 @@ function AdminApprovalsPanel({ campaignPosts, onStatusChange }: {
 }) {
   const [feedback, setFeedback] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState<Record<string, boolean>>({})
+  const [toast, setToast] = useState<{ kind: 'approved' | 'changes_requested' | 'rejected'; postIndex: number } | null>(null)
 
   const sorted = [...campaignPosts].sort((a, b) => (a.scheduled_date || '9999').localeCompare(b.scheduled_date || '9999'))
   if (sorted.length === 0) return <p className="text-sm py-10 text-center" style={{ color: '#888' }}>No linked campaign posts yet.</p>
@@ -1560,14 +1561,35 @@ function AdminApprovalsPanel({ campaignPosts, onStatusChange }: {
     setSubmitting(s => ({ ...s, [postId]: false }))
     if (error) { alert('Save failed: ' + error.message); return }
     onStatusChange(postId, status, fb || null)
+    if (status === 'approved' || status === 'changes_requested' || status === 'rejected') {
+      const idx = sorted.findIndex(p => p.id === postId)
+      setToast({ kind: status, postIndex: idx >= 0 ? idx + 1 : 0 })
+      setTimeout(() => setToast(null), 3500)
+    }
     fetch('/api/notify-approval', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ postId, status, reviewerName: 'admin override', feedback: fb || null }),
     }).catch(() => {})
   }
 
+  const toastCopy = toast && (
+    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved.`, border: `${PINK}80`, color: PINK }
+    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — feedback saved.`, border: '#ff6b6b80', color: '#c13030' }
+    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected.`, border: '#ff6b6b80', color: '#c13030' }
+  )
+
   return (
     <div>
+      {toastCopy && (
+        <div className="fixed left-1/2 -translate-x-1/2 bottom-6 z-50 rounded-2xl px-4 py-3 shadow-lg flex items-start gap-3 max-w-[90vw]"
+          style={{ backgroundColor: '#fff', border: `2px solid ${toastCopy.border}`, minWidth: 280 }}>
+          <div className="text-lg font-bold" style={{ color: toastCopy.color }}>{toastCopy.icon}</div>
+          <div>
+            <p className="text-sm font-semibold" style={{ color: toastCopy.color }}>{toastCopy.title}</p>
+            <p className="text-xs" style={{ color: '#555' }}>{toastCopy.msg}</p>
+          </div>
+        </div>
+      )}
       <div className="mb-4 rounded-2xl p-3 text-xs" style={{ backgroundColor: `${PINK}10`, border: `1px solid ${PINK}40`, color: PINK }}>
         👁 Admin view — actions here write directly to the post&apos;s status, independent of the client approval math.
       </div>
