@@ -683,9 +683,9 @@ function ApprovalsPanel({ slug, userEmail, accent }: { slug: string; userEmail: 
   const isReviewerOnAny = posts.some(p => p.myReviewerId)
 
   const toastCopy = toast && (
-    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved — we’ve emailed Ruth.`, bg: `${accent}15`, border: `${accent}80`, color: accent }
-    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — feedback sent to Ruth.`, bg: '#ff6b6b15', border: '#ff6b6b80', color: '#c13030' }
-    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected — we’ve emailed Ruth.`, bg: '#ff6b6b15', border: '#ff6b6b80', color: '#c13030' }
+    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved.`, bg: `${accent}15`, border: `${accent}80`, color: accent }
+    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — feedback saved.`, bg: '#ff6b6b15', border: '#ff6b6b80', color: '#c13030' }
+    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected.`, bg: '#ff6b6b15', border: '#ff6b6b80', color: '#c13030' }
   )
 
   return (

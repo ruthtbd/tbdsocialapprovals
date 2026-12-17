@@ -148,9 +148,9 @@ export default function ReviewerCampaignPage() {
   const outstanding = posts.filter(p => p.myStatus === null || p.myStatus === 'changes_requested' || p.myStatus === 'rejected').length
 
   const toastCopy = toast && (
-    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved — the team has been notified.`, border: `${PINK}80`, color: PINK }
-    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — your feedback was sent.`, border: '#ff6b6b80', color: '#c13030' }
-    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected — the team has been notified.`, border: '#ff6b6b80', color: '#c13030' }
+    toast.kind === 'approved' ? { icon: '✓', title: 'Approved', msg: `Post ${toast.postIndex} marked approved.`, border: `${PINK}80`, color: PINK }
+    : toast.kind === 'changes_requested' ? { icon: '⚡', title: 'Changes requested', msg: `Post ${toast.postIndex} — feedback saved.`, border: '#ff6b6b80', color: '#c13030' }
+    : { icon: '✕', title: 'Rejected', msg: `Post ${toast.postIndex} marked rejected.`, border: '#ff6b6b80', color: '#c13030' }
   )
 
   return (

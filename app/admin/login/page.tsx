@@ -77,7 +77,7 @@ function LoginInner() {
               {sending ? 'Sending…' : 'Email me a link'}
             </button>
             <p className="text-xs text-center" style={{ color: '#888' }}>
-              Admin accounts are created in Supabase by Ruth.
+              Admin accounts are invite-only.
             </p>
           </>
         )}
